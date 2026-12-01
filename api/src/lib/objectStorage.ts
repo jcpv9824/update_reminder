@@ -18,6 +18,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import sql from "mssql";
+import { configuredPortalEnvironment } from "./portalEnvironment";
 import { configuredPortalDatabase, getSqlPool } from "./sql";
 import { runSqlTransaction } from "./sqlTransaction";
 
@@ -162,10 +163,16 @@ function parseBoolean(name: string, fallback: boolean): boolean {
 }
 
 function readSharedConfig(): SharedConfig {
-  const prefix = (configured("OBJECT_STORAGE_PREFIX") || "portal-sag/runtime")
+  const environment = configuredPortalEnvironment();
+  const explicitPrefix = configured("OBJECT_STORAGE_PREFIX");
+  const prefix = (explicitPrefix || "portal-sag/runtime")
     .replace(/^\/+|\/+$/g, "");
   if (!prefix || prefix.includes("..") || !/^[a-zA-Z0-9/_-]+$/.test(prefix)) {
     throw new Error("OBJECT_STORAGE_PREFIX no es válido.");
+  }
+  if (environment === "qa" &&
+      (!explicitPrefix || !/^PortalSAGWeb-TEST(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix))) {
+    throw new Error("OBJECT_STORAGE_PREFIX en QA debe ser PortalSAGWeb-TEST o un subdirectorio de ese prefijo.");
   }
 
   const signedUrlSeconds = Number(configured("OBJECT_STORAGE_SIGNED_URL_SECONDS") || "300");
@@ -277,6 +284,22 @@ function getWriteConfig(): SeaweedFSConfig | AzureBlobConfig | null {
   return provider === "seaweedfs"
     ? readSeaweedFSConfig(true)
     : readAzureBlobConfig(true);
+}
+
+// In production the persisted provider still selects historical objects. In QA
+// a copied locator is not authority to access another provider, bucket or prefix.
+function assertQaObjectLocator(locator: PrivateObjectLocator): void {
+  if (configuredPortalEnvironment() !== "qa") return;
+  const config = getWriteConfig();
+  const name = locator.storageProvider === "s3" ? locator.storageObjectKey : locator.storageBlobName;
+  const destinationMatches = locator.storageProvider === "s3"
+    ? config?.provider === "seaweedfs" && locator.storageBucket === config.bucket
+    : config?.provider === "azure_blob" && locator.storageContainer === config.containerName;
+  if (!config || !destinationMatches || !name.startsWith(`${config.prefix}/`) ||
+      !/^[a-zA-Z0-9_.\/-]+$/.test(name) ||
+      name.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw Object.assign(new Error("La ubicación privada del objeto no pertenece al almacenamiento QA configurado."), { status: 409 });
+  }
 }
 
 function getSeaweedFSClients(config: SeaweedFSConfig) {
@@ -540,6 +563,7 @@ export async function storePrivateObject(input: {
         storageContainer: config.containerName,
         storageBlobName: `${config.prefix}/content/${input.sha256}${input.extension}`,
       };
+  assertQaObjectLocator(locator);
   const registrationToken = await tryReserveObjectRegistration(locator);
   try {
     const stored = config.provider === "seaweedfs"
@@ -567,6 +591,7 @@ export async function readPrivateSeaweedFSBuffer(
 ): Promise<Buffer> {
   if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > 30_000_000 ||
       !/^[a-f0-9]{64}$/.test(expectedSha256)) throw new Error("Metadatos de archivo privado no válidos.");
+  assertQaObjectLocator(input);
   const config = readSeaweedFSConfig(true)!;
   if (config.bucket !== input.storageBucket) throw new Error("Ubicación de archivo privado no válida.");
   const response = await getSeaweedFSClient(config).send(new GetObjectCommand({
@@ -596,6 +621,7 @@ export async function readPrivateSeaweedFSBuffer(
 }
 
 export async function statPrivateObject(input: PrivateObjectLocator): Promise<PrivateObjectStat> {
+  assertQaObjectLocator(input);
   if (input.storageProvider === "s3") {
     const config = readSeaweedFSConfig(true)!;
     if (config.bucket !== input.storageBucket) {
@@ -635,6 +661,7 @@ export async function downloadPrivateObjectToFile(
   if (properties.byteCount < 0 || properties.byteCount > maximumBytes) {
     throw Object.assign(new Error("El objeto privado supera el límite permitido."), { status: 413 });
   }
+  assertQaObjectLocator(input);
   if (input.storageProvider === "s3") {
     const config = readSeaweedFSConfig(true)!;
     const response = await getSeaweedFSClient(config).send(new GetObjectCommand({
@@ -814,11 +841,13 @@ function storageStatusCode(error: unknown): number | undefined {
 }
 
 export async function deletePrivateObjectIfUnreferenced(input: PrivateObjectLocator): Promise<boolean> {
+  assertQaObjectLocator(input);
   await abandonObjectRegistration(input);
   const claimedBy = await tryClaimUnreferencedObject(input);
   if (!claimedBy) return false;
 
   try {
+    assertQaObjectLocator(input);
     if (input.storageProvider === "s3") {
       const config = readSeaweedFSConfig(true)!;
       if (config.bucket !== input.storageBucket) return false;
@@ -923,6 +952,7 @@ export async function createPrivateObjectUrl(
     disposition?: "inline" | "attachment";
   },
 ): Promise<string> {
+  assertQaObjectLocator(input);
   if (input.storageProvider === "s3") {
     const config = readSeaweedFSConfig(true)!;
     if (config.bucket !== input.storageBucket) {
@@ -949,10 +979,18 @@ const portalBrandImages = {
 export async function readPortalBrandImage(name: "login" | "sidebar"): Promise<Buffer> {
   const image = portalBrandImages[name];
   const config = readSeaweedFSConfig(true)!;
+  const database = configuredPortalDatabase();
+  const prefix = configuredPortalEnvironment() === "qa" ? config.prefix : database;
+  const locator = {
+    storageProvider: "s3" as const,
+    storageBucket: config.bucket,
+    storageObjectKey: `${prefix}/Archivos/branding/${image.filename}`,
+  };
+  assertQaObjectLocator(locator);
   const abortSignal = AbortSignal.timeout(4000);
   const result = await getSeaweedFSClient(config).send(new GetObjectCommand({
-    Bucket: config.bucket,
-    Key: `${configuredPortalDatabase()}/Archivos/branding/${image.filename}`,
+    Bucket: locator.storageBucket,
+    Key: locator.storageObjectKey,
   }), { abortSignal });
   const stream = result.Body as Readable | undefined;
   if (!stream || result.ContentLength !== image.size || result.ContentType !== "image/png") {
@@ -982,9 +1020,9 @@ export function buildObjectContentDisposition(
   return `${disposition}; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
-/** Checklists own UUID keys, not shared content-hash objects. The feature's
- * SQL reservation/verification/cleanup lease is authoritative for lifecycle.
- * Existing content/guide behavior and configuration are unchanged. */
+/** Checklists own UUID keys, not shared content-hash objects. Migration 085
+ * stores their logical key, and the checklist adapter translates it into a
+ * QA-only physical key. Never retry QA requests using the legacy physical key. */
 function checklistObjectKey(locator: PrivateObjectLocator): string {
   const key = locator.storageProvider === "s3" ? locator.storageObjectKey : locator.storageBlobName;
   if (!/^checklists\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/payload\.(?:png|jpg|gif|webp|mp4|mov|webm|bin)$/.test(key)) {
@@ -992,6 +1030,18 @@ function checklistObjectKey(locator: PrivateObjectLocator): string {
   }
   return key;
 }
+
+function checklistPhysicalLocator(locator: PrivateObjectLocator): PrivateObjectLocator {
+  const logicalKey = checklistObjectKey(locator);
+  if (configuredPortalEnvironment() === "production") return locator;
+  const key = `${readSharedConfig().prefix}/${logicalKey}`;
+  const physical: PrivateObjectLocator = locator.storageProvider === "s3"
+    ? { ...locator, storageObjectKey: key }
+    : { ...locator, storageBlobName: key };
+  assertQaObjectLocator(physical);
+  return physical;
+}
+
 export function prepareChecklistPrivateObject(id: string, extension: string): PrivateObjectLocator {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) || !/^\.(png|jpg|gif|webp|mp4|mov|webm|bin)$/.test(extension)) throw new Error("Invalid checklist upload identity.");
   const config = getWriteConfig();
@@ -1001,7 +1051,9 @@ export function prepareChecklistPrivateObject(id: string, extension: string): Pr
     : { storageProvider: "azure_blob", storageContainer: config.containerName, storageBlobName: key };
 }
 export async function storeChecklistPrivateObject(locator: PrivateObjectLocator, bytes: Buffer, sha256: string, mimeType: string): Promise<void> {
-  const key = checklistObjectKey(locator), config = getWriteConfig();
+  locator = checklistPhysicalLocator(locator);
+  const key = locator.storageProvider === "s3" ? locator.storageObjectKey : locator.storageBlobName;
+  const config = getWriteConfig();
   if (!config || bytes.length < 1 || bytes.length > 100_000_000 || !/^[0-9a-f]{64}$/.test(sha256) || createHash("sha256").update(bytes).digest("hex") !== sha256) throw new Error("Invalid checklist upload metadata.");
   if (locator.storageProvider === "s3") {
     if (config.provider !== "seaweedfs" || config.bucket !== locator.storageBucket) throw new Error("Checklist write provider changed.");
@@ -1019,7 +1071,8 @@ export async function storeChecklistPrivateObject(locator: PrivateObjectLocator,
   }
 }
 export async function readChecklistPrivateObjectBuffer(locator: PrivateObjectLocator, expectedBytes: number, sha256: string): Promise<Buffer> {
-  const key = checklistObjectKey(locator);
+  locator = checklistPhysicalLocator(locator);
+  const key = locator.storageProvider === "s3" ? locator.storageObjectKey : locator.storageBlobName;
   if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > 100_000_000 || !/^[0-9a-f]{64}$/.test(sha256)) throw new Error("Invalid checklist read metadata.");
   const properties = await statPrivateObject(locator);
   if (properties.byteCount !== expectedBytes) throw new Error("Checklist object length mismatch.");
@@ -1054,17 +1107,25 @@ export async function readChecklistPrivateObjectBuffer(locator: PrivateObjectLoc
 /** Caller must hold a durably committed, confirmed pending-evidence tombstone
  * lease. This is never used as rollback compensation after unknown SQL commit. */
 export async function deleteChecklistPrivateObject(locator: PrivateObjectLocator): Promise<boolean> {
-  const key = checklistObjectKey(locator);
+  locator = checklistPhysicalLocator(locator);
+  const key = locator.storageProvider === "s3" ? locator.storageObjectKey : locator.storageBlobName;
+  const qa = configuredPortalEnvironment() === "qa";
   try {
     if (locator.storageProvider === "s3") {
       const config = readSeaweedFSConfig(true)!;
       if (config.bucket !== locator.storageBucket) throw new Error("Checklist bucket mismatch.");
-      await getSeaweedFSClient(config).send(new DeleteObjectCommand({ Bucket: locator.storageBucket, Key: key }), { abortSignal: AbortSignal.timeout(60_000) });
+      const client = getSeaweedFSClient(config);
+      const abortSignal = AbortSignal.timeout(60_000);
+      // S3 can acknowledge deleting a nonexistent key. QA cannot infer that a
+      // historical, unscoped object was removed merely because the new key is absent.
+      if (qa) await client.send(new HeadObjectCommand({ Bucket: locator.storageBucket, Key: key }), { abortSignal });
+      await client.send(new DeleteObjectCommand({ Bucket: locator.storageBucket, Key: key }), { abortSignal });
     } else {
       const config = readAzureBlobConfig(true)!;
       if (config.containerName !== locator.storageContainer) throw new Error("Checklist container mismatch.");
-      await getAzureService(config).getContainerClient(locator.storageContainer).getBlobClient(key).deleteIfExists({ abortSignal: AbortSignal.timeout(60_000) });
+      const deleted = await getAzureService(config).getContainerClient(locator.storageContainer).getBlobClient(key).deleteIfExists({ abortSignal: AbortSignal.timeout(60_000) });
+      if (qa && !deleted.succeeded) return false;
     }
     return true;
-  } catch (error) { if (storageStatusCode(error) === 404) return true; throw error; }
+  } catch (error) { if (storageStatusCode(error) === 404) return !qa; throw error; }
 }

@@ -36,13 +36,20 @@ vi.mock("@aws-sdk/s3-request-presigner", () => ({
 import {
   buildObjectContentDisposition,
   createPrivateObjectUpload,
+  createPrivateObjectUrl,
+  deletePrivateObjectIfUnreferenced,
+  downloadPrivateObjectToFile,
   getObjectStorageProvider,
   isObjectStorageConfigured,
+  readPortalBrandImage,
   readPrivateSeaweedFSBuffer,
+  storePrivateObject,
   statPrivateObject,
 } from "../lib/objectStorage";
 
 const names = [
+  "PORTAL_SAG_ENVIRONMENT",
+  "SQL_DATABASE",
   "OBJECT_STORAGE_PROVIDER",
   "OBJECT_STORAGE_PREFIX",
   "OBJECT_STORAGE_SIGNED_URL_SECONDS",
@@ -74,9 +81,75 @@ afterEach(() => {
 
 function clearConfig() {
   for (const name of names) delete process.env[name];
+  process.env.PORTAL_SAG_ENVIRONMENT = "production";
+}
+
+function qaConfig(prefix?: string) {
+  clearConfig();
+  Object.assign(process.env, {
+    PORTAL_SAG_ENVIRONMENT: "qa", SQL_DATABASE: "PortalSAGWeb-TEST",
+    OBJECT_STORAGE_PROVIDER: "seaweedfs", SEAWEEDFS_ENDPOINT: "https://seaweedfs.example.invalid",
+    SEAWEEDFS_BUCKET: "portal-sag-content", SEAWEEDFS_ACCESS_KEY_ID: "fixture", SEAWEEDFS_SECRET_ACCESS_KEY: "fixture",
+    AZURE_BLOB_STORAGE_ACCOUNT_URL: "https://fixtureaccount.blob.core.windows.net",
+    AZURE_BLOB_STORAGE_CONTAINER: "private-fixture",
+  });
+  if (prefix !== undefined) process.env.OBJECT_STORAGE_PREFIX = prefix;
 }
 
 describe("selectable private object storage configuration", () => {
+  it.each([undefined, "PortalSAGWeb", "PortalSAGWeb-TEST2", "PortalSAGWeb-TEST//local", "PortalSAGWeb-TEST/../production"])(
+    "fails closed on an absent or invalid QA prefix (%s)",
+    (prefix) => {
+      qaConfig(prefix);
+      expect(() => isObjectStorageConfigured()).toThrow(/OBJECT_STORAGE_PREFIX/);
+      expect(awsMocks.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not default configured object storage to production when the environment is absent", () => {
+    qaConfig("PortalSAGWeb-TEST/qa");
+    delete process.env.PORTAL_SAG_ENVIRONMENT;
+    expect(() => isObjectStorageConfigured()).toThrow(/PORTAL_SAG_ENVIRONMENT/);
+  });
+
+  it.each([
+    { storageBucket: "portal-sag-content", storageObjectKey: "PortalSAGWeb/content/unsafe" },
+    { storageBucket: "portal-sag-content", storageObjectKey: "PortalSAGWeb-TEST/qa-copy/content/unsafe" },
+    { storageBucket: "portal-sag-content", storageObjectKey: "PortalSAGWeb-TEST/qa/../unsafe" },
+    { storageBucket: "portal-sag-content", storageObjectKey: "PortalSAGWeb-TEST/qa/%2e%2e/unsafe" },
+    { storageBucket: "unexpected-bucket", storageObjectKey: "PortalSAGWeb-TEST/qa/content/unsafe" },
+  ])("rejects other QA prefixes, buckets and noncanonical paths before requesting or signing (%j)", async (location) => {
+    qaConfig("PortalSAGWeb-TEST/qa");
+    const locator = { storageProvider: "s3" as const, ...location };
+    await expect(statPrivateObject(locator)).rejects.toThrow(/ubicación privada.*QA/);
+    await expect(downloadPrivateObjectToFile(locator, "not-written", 100)).rejects.toThrow(/ubicación privada.*QA/);
+    await expect(readPrivateSeaweedFSBuffer(locator, 3, "0".repeat(64))).rejects.toThrow(/ubicación privada.*QA/);
+    await expect(createPrivateObjectUrl({ ...locator, filename: "test.txt", mimeType: "text/plain" })).rejects.toThrow(/ubicación privada.*QA/);
+    await expect(deletePrivateObjectIfUnreferenced(locator)).rejects.toThrow(/ubicación privada.*QA/);
+    expect(awsMocks.send).not.toHaveBeenCalled();
+    expect(awsMocks.signedUrl).not.toHaveBeenCalled();
+  });
+
+  it("allows only the selected QA provider and validates uploads before making a reservation", async () => {
+    qaConfig("PortalSAGWeb-TEST/qa");
+    await expect(statPrivateObject({ storageProvider: "azure_blob", storageContainer: "private-fixture", storageBlobName: "PortalSAGWeb-TEST/qa/content/file" }))
+      .rejects.toThrow(/ubicación privada.*QA/);
+    await expect(storePrivateObject({ bytes: Buffer.from("fixture"), sha256: "../../unsafe", extension: ".png", mimeType: "image/png" }))
+      .rejects.toThrow(/ubicación privada.*QA/);
+    expect(awsMocks.send).not.toHaveBeenCalled();
+  });
+
+  it("generates signed QA uploads and reads branding only inside the selected namespace", async () => {
+    qaConfig("PortalSAGWeb-TEST/qa");
+    awsMocks.signedUrl.mockResolvedValue("https://seaweedfs.example.invalid/mock");
+    const upload = await createPrivateObjectUpload({ objectId: "guide-id-0001", extension: ".png", mimeType: "image/png", sizeBytes: 10 });
+    expect(upload.locator).toMatchObject({ storageObjectKey: "PortalSAGWeb-TEST/qa/guides/uploads/guide-id-0001.png" });
+    await createPrivateObjectUrl({ ...upload.locator, filename: "file.png", mimeType: "image/png" });
+    expect(awsMocks.signedUrl.mock.calls[1][1].input.Key).toBe("PortalSAGWeb-TEST/qa/guides/uploads/guide-id-0001.png");
+    awsMocks.send.mockResolvedValue({});
+    await expect(readPortalBrandImage("login")).rejects.toThrow(/Invalid portal image metadata/);
+    expect(awsMocks.send.mock.calls[0][0].input.Key).toBe("PortalSAGWeb-TEST/qa/Archivos/branding/sag-two-tone-icon.png");
+  });
   it("buffers only expected SeaweedFS bytes and verifies the SHA-256 before returning", async () => {
     clearConfig();
     Object.assign(process.env, {

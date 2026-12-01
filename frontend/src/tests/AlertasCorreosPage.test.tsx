@@ -140,6 +140,23 @@ describe("AlertasCorreosPage", () => {
     expect(await screen.findByText(/Correo de prueba enviado correctamente/i)).toBeInTheDocument();
   });
 
+  it.each([true, false])("en QA no muestra un destinatario editable (habilitado=%s)", async (enabled) => {
+    mockSettings({ ...settings, qaEmailTest: { enabled } });
+    apiMock.post.mockResolvedValueOnce({ ok: true, message: "Correo de prueba QA puesto en cola." });
+    render_();
+    const send = await screen.findByRole("button", { name: /Enviar correo de prueba/i });
+    expect(screen.queryByPlaceholderText(/prueba@empresa.com/i)).not.toBeInTheDocument();
+    if (enabled) {
+      fireEvent.click(send);
+      await waitFor(() => expect(apiMock.post).toHaveBeenCalledWith("/settings/email-alerts/test-email", {}));
+      expect(await screen.findByText(/puesto en cola/i)).toBeInTheDocument();
+    } else {
+      expect(send).toBeDisabled();
+      fireEvent.click(send);
+      expect(apiMock.post).not.toHaveBeenCalled();
+    }
+  });
+
   it("acepta destinatarios separados por punto y coma y llama endpoint de reporte", async () => {
     apiMock.post.mockResolvedValueOnce({ ok: true, message: "Reporte enviado correctamente." });
     render_();

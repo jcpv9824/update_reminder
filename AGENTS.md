@@ -8,6 +8,7 @@ integration, verification, or user communication.
 ## Read before changing code
 
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) for runtime boundaries and data rules.
+- Before using SQL, object storage or email in a test environment, follow [the Local and Azure QA runbook](docs/ENTORNOS_PORTAL_QA.md). Never infer a production destination or package private profiles.
 - Read [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) before changing the frontend.
 - Read the closest domain document under `docs/`.
 - Inspect `git status --short` and preserve unrelated user changes.

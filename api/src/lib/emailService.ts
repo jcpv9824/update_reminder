@@ -6,6 +6,8 @@
 import { loadEmailAlertsSettings, getSmtpPassword } from "./settingsService";
 import { connect, type Socket } from "node:net";
 import type { EmailAlertsSettings } from "../types/models";
+import type { ClaimedEmail } from "./emailOutboxSqlRepository";
+import { qaEmailIsolated, qaTestClaimMatches, qaTestEnvelope, reserveQaEmailQuota } from "./qaEmailPolicy";
 import {
   buildDatabaseReminderEmail,
   buildDomainReminderEmail,
@@ -36,7 +38,7 @@ async function sendViaMock(msg: EmailMessage, s: EmailAlertsSettings, beforeSend
   return { ok: true, provider: "mock", messageId: `mock-${Date.now()}` };
 }
 
-async function sendViaSmtp(msg: EmailMessage, s: EmailAlertsSettings, beforeSend?: BeforeEmailSend): Promise<EmailResult> {
+async function sendViaSmtp(msg: EmailMessage, s: EmailAlertsSettings, beforeSend?: BeforeEmailSend, requireTls = false): Promise<EmailResult> {
   if (!s.smtpHost || !s.smtpPort || !s.smtpUser) {
     return { ok: false, provider: "smtp", error: "Configuración SMTP incompleta (host, puerto o usuario)." };
   }
@@ -53,6 +55,7 @@ async function sendViaSmtp(msg: EmailMessage, s: EmailAlertsSettings, beforeSend
       host: s.smtpHost,
       port: s.smtpPort,
       secure: !!s.smtpSecure,
+      ...(requireTls && { requireTLS: true }),
       auth: { user: s.smtpUser, pass: password },
       connectionTimeout: deliveryTimeoutMs,
       greetingTimeout: deliveryTimeoutMs,
@@ -127,10 +130,27 @@ async function sendViaSendgrid(msg: EmailMessage, s: EmailAlertsSettings, before
 export async function sendEmail(
   msg: EmailMessage,
   settings?: EmailAlertsSettings,
-  options: { outboxClaimed?: boolean; beforeSend?: BeforeEmailSend } = {},
+  options: { outboxClaimed?: boolean; beforeSend?: BeforeEmailSend; qaClaim?: ClaimedEmail } = {},
 ): Promise<EmailResult> {
   if (!options.outboxClaimed) {
     throw Object.assign(new Error("El envío directo de correo no está permitido; use la bandeja de salida SQL."), { status: 503 });
+  }
+  if (qaEmailIsolated()) {
+    const blocked = (): EmailResult => ({ ok: false, provider: "outbox", error: "El envío externo fue bloqueado en QA." });
+    const claim = options.qaClaim;
+    const envelope = qaTestEnvelope();
+    if (!claim || !envelope || !options.beforeSend || !qaTestClaimMatches(claim)) return blocked();
+    const s = settings ?? await loadEmailAlertsSettings();
+    if (s.emailProvider !== "smtp" && s.emailProvider !== "sendgrid") return blocked();
+    const authorizeQaDelivery = async () => {
+      if (!qaTestClaimMatches(claim) || !await options.beforeSend!()) return false;
+      if (!await reserveQaEmailQuota("deliver")) return false;
+      // Recheck the lease after the SQL quota reservation and before handoff.
+      return await options.beforeSend!() && qaTestClaimMatches(claim);
+    };
+    return s.emailProvider === "smtp"
+      ? sendViaSmtp(envelope, s, authorizeQaDelivery, true)
+      : sendViaSendgrid(envelope, s, authorizeQaDelivery);
   }
   const recipients = Array.isArray(msg.to) ? msg.to : [msg.to];
   if (!recipients || recipients.length === 0) return { ok: false, provider: "n/a", error: "Sin destinatarios." };

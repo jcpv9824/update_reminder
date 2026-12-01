@@ -1,4 +1,6 @@
 import sql, { ConnectionPool, config as SqlConfig } from "mssql";
+import { isIP } from "node:net";
+import { configuredPortalEnvironment } from "./portalEnvironment";
 
 const PRODUCTION_DATABASE = "PortalSAGWeb";
 const QA_DATABASE = "PortalSAGWeb-TEST";
@@ -13,10 +15,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
 }
 
 function expectedDatabase(env: NodeJS.ProcessEnv): string {
-  const environment = env.PORTAL_SAG_ENVIRONMENT?.trim().toLowerCase() || "production";
-  if (environment === "production") return PRODUCTION_DATABASE;
-  if (environment === "qa") return QA_DATABASE;
-  throw new Error("PORTAL_SAG_ENVIRONMENT debe ser production o qa.");
+  return configuredPortalEnvironment(env) === "production" ? PRODUCTION_DATABASE : QA_DATABASE;
 }
 
 function integerSetting(
@@ -36,24 +35,32 @@ function integerSetting(
 }
 
 function parseServer(env: NodeJS.ProcessEnv): { server: string; port: number } {
-  const rawServer = required(env, "SQL_SERVER_HOST");
-  const comma = rawServer.lastIndexOf(",");
-  const embeddedPort = comma > 0 ? rawServer.slice(comma + 1).trim() : "";
-  const server = comma > 0 && /^\d+$/.test(embeddedPort)
-    ? rawServer.slice(0, comma).trim()
-    : rawServer;
-  if (!server || server.includes("\\") || /[;=]/.test(server)) {
+  const parts = required(env, "SQL_SERVER_HOST").split(",");
+  const server = parts[0].trim();
+  const hostname = /^(?=.{1,253}\.?$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?$/i;
+  if (!isIP(server) && !hostname.test(server)) {
     throw new Error("SQL_SERVER_HOST debe ser un host TCP sin instancia ni opciones adicionales.");
   }
-  const portEnv = comma > 0 && /^\d+$/.test(embeddedPort)
-    ? { ...env, SQL_SERVER_PORT: embeddedPort }
-    : env;
-  return { server, port: integerSetting(portEnv, "SQL_SERVER_PORT", 1433, 1, 65535) };
+  function tcpPort(raw: string, name: string): number {
+    const port = Number(raw);
+    if (!/^\d+$/.test(raw) || port < 1 || port > 65535) {
+      throw new Error(`${name} requiere un puerto TCP numérico de 1 a 65535.`);
+    }
+    return port;
+  }
+  if (parts.length > 2) throw new Error("SQL_SERVER_HOST debe tener el formato host,puerto.");
+  const embeddedPort = parts.length === 2 ? tcpPort(parts[1].trim(), "SQL_SERVER_HOST") : undefined;
+  const separate = env.SQL_SERVER_PORT?.trim();
+  const separatePort = separate ? tcpPort(separate, "SQL_SERVER_PORT") : undefined;
+  if (embeddedPort !== undefined && separatePort !== undefined && embeddedPort !== separatePort) {
+    throw new Error("SQL_SERVER_PORT no coincide con el puerto en SQL_SERVER_HOST.");
+  }
+  return { server, port: embeddedPort ?? separatePort ?? 1433 };
 }
 
 export function configuredPortalDatabase(env: NodeJS.ProcessEnv = process.env): string {
-  const database = required(env, "SQL_DATABASE");
   const requiredDatabase = expectedDatabase(env);
+  const database = required(env, "SQL_DATABASE");
   if (database !== requiredDatabase) {
     throw new Error(`SQL_DATABASE debe ser ${requiredDatabase} para PORTAL_SAG_ENVIRONMENT.`);
   }
@@ -61,8 +68,8 @@ export function configuredPortalDatabase(env: NodeJS.ProcessEnv = process.env): 
 }
 
 export function buildSqlConfigFromEnv(env: NodeJS.ProcessEnv = process.env): SqlConfig {
-  const { server, port } = parseServer(env);
   const database = configuredPortalDatabase(env);
+  const { server, port } = parseServer(env);
   return {
     server,
     port,
@@ -89,20 +96,24 @@ let poolPromise: Promise<ConnectionPool> | null = null;
 
 export function getSqlPool(): Promise<ConnectionPool> {
   if (poolPromise) return poolPromise;
-  const pool = new sql.ConnectionPool(buildSqlConfigFromEnv());
-  pool.on("error", () => {
-    poolPromise = null;
-  });
-  poolPromise = pool.connect().catch((error) => {
-    poolPromise = null;
+  const config = buildSqlConfigFromEnv();
+  const pool = new sql.ConnectionPool(config);
+  const current = pool.connect().then(async () => {
+    await verifySqlRuntime(pool, config.database!);
+    return pool;
+  }).catch(async (error) => {
+    if (poolPromise === current) poolPromise = null;
+    try { await pool.close(); } catch { /* Preserve the connection or verification error. */ }
     throw error;
   });
-  return poolPromise;
+  pool.on("error", () => {
+    if (poolPromise === current) poolPromise = null;
+  });
+  poolPromise = current;
+  return current;
 }
 
-export async function assertSqlRuntimeReady(): Promise<void> {
-  const requiredDatabase = expectedDatabase(process.env);
-  const pool = await getSqlPool();
+async function verifySqlRuntime(pool: ConnectionPool, requiredDatabase: string): Promise<void> {
   const result = await pool.request().query<{
     major_version: number;
     compatibility_level: number;
@@ -125,6 +136,11 @@ export async function assertSqlRuntimeReady(): Promise<void> {
       || row.database_name !== requiredDatabase) {
     throw new Error("La conexión SQL no coincide con el contrato certificado de Portal SAG Web.");
   }
+}
+
+export async function assertSqlRuntimeReady(): Promise<void> {
+  const pool = await getSqlPool();
+  await verifySqlRuntime(pool, expectedDatabase(process.env));
 }
 
 export async function closeSqlPool(): Promise<void> {

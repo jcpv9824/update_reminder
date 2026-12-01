@@ -35,6 +35,9 @@ vi.mock("../lib/emailOutboxSqlRepository", () => ({
 }));
 vi.mock("../lib/settingsService", () => ({ loadEmailAlertsSettings: async () => ({}) }));
 vi.mock("../lib/emailService", () => ({ sendEmail: fake.send, renderResetPasswordEmail: vi.fn() }));
+// Exercise report-specific authorization independently of the QA delivery
+// policy, whose worker and actual provider boundaries have separate tests.
+vi.mock("../lib/qaEmailPolicy", () => ({ qaEmailIsolated: () => false }));
 vi.mock("../lib/securityManagementSqlWriteRepository", () => ({ setSqlPasswordResetToken: vi.fn() }));
 import "../functions/reports";
 import { processSqlEmailOutbox } from "../functions/processEmailOutbox";

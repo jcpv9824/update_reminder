@@ -9,6 +9,7 @@ import { enforceRequestRateLimit, RATE_LIMIT_POLICIES } from "../lib/rateLimit";
 import { loadRoleDefinitions } from "../lib/roleDefinitionStore";
 import { canEditEmailAlerts, canSendTestEmail, canViewEmailAlerts } from "../lib/managementAccess";
 import { enqueueSqlEmail } from "../lib/emailOutboxSqlRepository";
+import { qaEmailIsolated, qaEmailUtcDay, qaTestEnvelope, reserveQaEmailQuota } from "../lib/qaEmailPolicy";
 import { randomUUID } from "node:crypto";
 
 async function getProfile(req: HttpRequest) {
@@ -84,9 +85,13 @@ app.http("settingsEmailAlertsGet", {
   handler: async (req): Promise<HttpResponseInit> => {
     try {
       const user = await getProfile(req);
-      if (!canViewEmailAlerts(user, await loadRoleDefinitions())) return forbidden();
+      const roles = await loadRoleDefinitions();
+      if (!canViewEmailAlerts(user, roles)) return forbidden();
       const s = await loadEmailAlertsSettings();
-      return ok(sanitizeForResponse(s));
+      const sanitized = sanitizeForResponse(s);
+      return ok(qaEmailIsolated()
+        ? { ...sanitized, qaEmailTest: { enabled: canSendTestEmail(user, roles) && !!qaTestEnvelope() } }
+        : sanitized);
     } catch (e) { return serverError(e); }
   },
 });
@@ -129,6 +134,26 @@ app.http("settingsEmailAlertsTestEmail", {
     try {
       const admin = await getProfile(req);
       if (!canSendTestEmail(admin, await loadRoleDefinitions())) return forbidden();
+      if (qaEmailIsolated()) {
+        const envelope = qaTestEnvelope();
+        if (!envelope) return forbidden("El envío externo de prueba no está habilitado en QA.");
+        try {
+          const now = new Date();
+          if (!await reserveQaEmailQuota("queue", now)) {
+            return { status: 429, jsonBody: { error: "Se alcanzó el límite diario de pruebas de correo en QA (UTC)." } };
+          }
+          const queued = await enqueueSqlEmail({
+            type: "test_email",
+            idempotencyKey: `qa-test-email:${admin.id}:${randomUUID()}`,
+            entityType: "settings", entityId: "email-alerts", subject: envelope.subject,
+            text: envelope.text, html: envelope.html, recipients: [{ email: envelope.to }],
+            metadata: { qaManualTestDate: qaEmailUtcDay(now) }, createdBy: admin.id,
+          });
+          return ok({ ok: queued.created, message: queued.created ? "Correo de prueba QA puesto en cola." : "La prueba de correo QA ya estaba en cola." });
+        } catch {
+          return { status: 503, jsonBody: { error: "No se pudo registrar la prueba de correo en QA." } };
+        }
+      }
       const body = await req.json();
       const parsed = TestSchema.safeParse(body);
       if (!parsed.success) return badRequest(parsed.error.issues[0].message);

@@ -205,11 +205,11 @@ export async function claimSqlEmailBatch(workerId: string, batchSize = 10, lease
 export async function completeSqlEmailAttempt(
   claimed: ClaimedEmail,
   workerId: string,
-  result: { ok: boolean; providerMessageId?: string; error?: string; deliveredTaskIds?: readonly string[]; attemptedTo?: readonly string[] },
+  result: { ok: boolean; providerMessageId?: string; error?: string; deliveredTaskIds?: readonly string[]; attemptedTo?: readonly string[]; noRetry?: true },
 ): Promise<void> {
   await runSqlTransaction(async (transaction) => {
     const attemptedTo = result.attemptedTo === undefined ? null : [...new Set(result.attemptedTo.map(normalizeEmail))];
-    const terminalFailure = !result.ok && claimed.attemptNo >= 5;
+    const terminalFailure = !result.ok && (result.noRetry || claimed.attemptNo >= 5);
     const status = result.ok ? "sent" : terminalFailure ? "cancelled" : "failed";
     const request = new sql.Request(transaction);
     request.input("notificationKey", sql.BigInt, claimed.notificationKey);
@@ -315,24 +315,27 @@ const cancelTaskNoticeRowsSql = `
 `;
 
 /** Stop a current claim permanently without touching a stale or reclaimed attempt. */
-export async function suppressSqlEmailClaim(claimed: ClaimedEmail, workerId: string): Promise<void> {
+export async function suppressSqlEmailClaim(claimed: ClaimedEmail, workerId: string, reason: "task" | "qa" = "task"): Promise<void> {
   await runSqlTransaction(async transaction => {
     const request = new sql.Request(transaction);
     request.input("notificationKey", sql.BigInt, claimed.notificationKey);
     request.input("workerId", sql.NVarChar(150), workerId);
     request.input("attemptNo", sql.Int, claimed.attemptNo);
+    request.input("qaSuppression", sql.Bit, reason === "qa");
     await request.query(`
       DECLARE @lockedKey bigint;
       SELECT @lockedKey=notification_key FROM notifications.email_notifications WITH (UPDLOCK,HOLDLOCK)
         WHERE notification_key=@notificationKey;
-      DECLARE @now datetime2(3)=SYSUTCDATETIME(), @reason nvarchar(160)=N'Las tareas de este aviso ya no están vigentes.';
+      DECLARE @now datetime2(3)=SYSUTCDATETIME(), @reason nvarchar(160)=
+        CASE WHEN @qaSuppression=1 THEN N'El envío externo fue bloqueado por la política de correo de QA.'
+          ELSE N'Las tareas de este aviso ya no están vigentes.' END;
       DECLARE @suppressed TABLE (notification_key bigint PRIMARY KEY, attempt_count int NOT NULL);
       UPDATE notifications.email_notifications SET status='cancelled',claimed_by=NULL,claim_expires_at=NULL,
         next_attempt_at=NULL,last_error=@reason,updated_at=@now,updated_by=@workerId
       OUTPUT INSERTED.notification_key,INSERTED.attempt_count INTO @suppressed
       WHERE notification_key=@notificationKey AND status='processing' AND claimed_by=@workerId
         AND attempt_count=@attemptNo AND claim_expires_at>@now
-        AND notification_type IN ('task_reminder','overdue_alert','blocked_task_reminder','task_status_notification');
+        AND (@qaSuppression=1 OR notification_type IN ('task_reminder','overdue_alert','blocked_task_reminder','task_status_notification'));
       ${cancelTaskNoticeRowsSql}
     `);
   }, sql.ISOLATION_LEVEL.READ_COMMITTED);

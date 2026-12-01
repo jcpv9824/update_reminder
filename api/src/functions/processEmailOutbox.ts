@@ -11,6 +11,7 @@ import { catalogMastersReportEnvironment, catalogMastersReportsEnabled, mayDeliv
 import { isScheduleTaskNotice, readDeliverableScheduleTaskNotices, renderSurvivingScheduleTaskNotice,
   taskNoticeRefs } from "../lib/scheduleTaskReminderDelivery";
 import { resolveSingleTaskNoticeRecipients } from "../lib/scheduleNoticeRecipients";
+import { qaEmailIsolated, qaTestClaimMatches, qaTestEnvelope } from "../lib/qaEmailPolicy";
 
 async function authorizedMastersReport(metadata: Record<string, unknown>, recipients: readonly string[]): Promise<boolean> {
   const counts = metadata.catalogActiveUsers === true;
@@ -39,6 +40,28 @@ export async function processSqlEmailOutbox(log: (message: string) => void): Pro
     claimed++;
     try {
       if (!await renewSqlEmailClaim(message, workerId)) { failed++; continue; }
+      // Suppress before any task rendering, report audience, or password reset
+      // token mutation. QA uses a dedicated, one-shot claimed envelope only.
+      if (qaEmailIsolated()) {
+        const envelope = qaTestEnvelope();
+        if (!envelope || !qaTestClaimMatches(message)) {
+          await suppressSqlEmailClaim(message, workerId, "qa");
+          failed++;
+          continue;
+        }
+        const result = await sendEmail(envelope, settings, {
+          outboxClaimed: true, qaClaim: message, beforeSend: () => renewSqlEmailClaim(message, workerId),
+        });
+        if (result.leaseLost) {
+          await suppressSqlEmailClaim(message, workerId, "qa");
+        } else {
+          await completeSqlEmailAttempt(message, workerId, {
+            ok: result.ok, providerMessageId: result.messageId, error: result.error, noRetry: true,
+          });
+        }
+        if (result.ok) sent++; else failed++;
+        continue;
+      }
       let recipients = message.recipients.filter((recipient) => recipient.type === "to").map((recipient) => recipient.email);
       let subject = message.subject;
       let html = message.metadata.html;

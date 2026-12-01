@@ -7,6 +7,7 @@ import { ETIQUETAS_ROLES, DIAS_SEMANA } from "../types";
 import { DEFAULT_ROLE_DEFINITIONS, type RoleDefinition } from "../permissionModel";
 
 type Settings = {
+  qaEmailTest?: { enabled: boolean };
   emailProvider: "mock" | "smtp" | "sendgrid" | "acs";
   emailFrom: string;
   emailFromName: string;
@@ -207,7 +208,7 @@ export default function AlertasCorreosPage() {
   });
 
   const enviarPrueba = useMutation({
-    mutationFn: (to: string) => api.post<{ ok: boolean; message: string; details?: string }>(`${RUTA}/test-email`, { to }),
+    mutationFn: (to: string | undefined) => api.post<{ ok: boolean; message: string; details?: string }>(`${RUTA}/test-email`, to === undefined ? {} : { to }),
     onSuccess: (r) => setResultadoPrueba(r),
     onError: (e: any) => setResultadoPrueba({ ok: false, message: e?.message ?? "Error desconocido." }),
   });
@@ -308,6 +309,10 @@ export default function AlertasCorreosPage() {
 
   function probar() {
     setResultadoPrueba(null);
+    if (data?.qaEmailTest) {
+      if (data.qaEmailTest.enabled) enviarPrueba.mutate(undefined);
+      return;
+    }
     if (!isEmail(destinatarioPrueba)) {
       setResultadoPrueba({ ok: false, message: "El correo destinatario no es válido." });
       return;
@@ -550,10 +555,18 @@ export default function AlertasCorreosPage() {
       </Acordeon>
 
       <Acordeon titulo="Correo de prueba">
-        <p className="texto-ayuda">Envía un correo de prueba para validar la configuración actual.</p>
-        <div className="fila-formulario"><label>Destinatario</label>
-          <input type="email" value={destinatarioPrueba} onChange={(e) => setDestinatarioPrueba(e.target.value)} placeholder="prueba@empresa.com" /></div>
-        <button onClick={probar} disabled={enviarPrueba.isPending}>{enviarPrueba.isPending ? "Enviando..." : "Enviar correo de prueba"}</button>
+        {data?.qaEmailTest ? (
+          <p className="texto-ayuda">{data.qaEmailTest.enabled
+            ? "Envía un mensaje de QA al correo corporativo autorizado. Máximo tres pruebas por día UTC."
+            : "El envío externo de prueba no está habilitado para esta sesión de QA."}</p>
+        ) : (
+          <>
+            <p className="texto-ayuda">Envía un correo de prueba para validar la configuración actual.</p>
+            <div className="fila-formulario"><label>Destinatario</label>
+              <input type="email" value={destinatarioPrueba} onChange={(e) => setDestinatarioPrueba(e.target.value)} placeholder="prueba@empresa.com" /></div>
+          </>
+        )}
+        <button onClick={probar} disabled={enviarPrueba.isPending || data?.qaEmailTest?.enabled === false}>{enviarPrueba.isPending ? "Enviando..." : "Enviar correo de prueba"}</button>
         {resultadoPrueba && (
           <div style={{ marginTop: 12 }}>
             <Alerta tipo={resultadoPrueba.ok ? "exito" : "error"}>
