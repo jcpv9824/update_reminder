@@ -6,12 +6,45 @@ vi.mock("../lib/sqlTransaction", () => ({ runSqlTransaction: async (fn: (db: obj
 vi.mock("../lib/auditSqlWriter", () => ({ writeSqlAuditLog: f.audit }));
 vi.mock("../lib/whatsNewErpClients", () => ({ resolveWhatsNewErpClientName: f.client }));
 vi.mock("../lib/whatsNewSqlRepository", async (original) => ({ ...await original<typeof import("../lib/whatsNewSqlRepository")>(), query: f.query, readEntry: f.readEntry, contextFor: f.contextFor }));
-import { mutate, requestFingerprint } from "../lib/whatsNewSqlWriteRepository";
+import { applyEffects, mutate, requestFingerprint } from "../lib/whatsNewSqlWriteRepository";
+import { normalizeRoutes } from "../lib/whatsNewRoutes";
+import type sql from "mssql";
 import { PERMISSIONS } from "../lib/whatsNewModel";
 import { context, entry } from "./whatsNewCommands.test";
 
 describe("Qué hay de nuevo transactional write boundary", () => {
   beforeEach(() => { f.query.mockReset(); f.readEntry.mockReset(); f.contextFor.mockReset(); f.audit.mockReset(); f.client.mockReset(); f.committed = false; f.rolledBack = false; });
+  it("replaces system membership and its scalar mirror in the same write transaction", async () => {
+    const ctx = context(), state = { ...entry(), status: "borrador" as const, developerId: context().actor.id };
+    f.query.mockResolvedValue([]); f.contextFor.mockResolvedValue(ctx); f.readEntry.mockResolvedValue({ state, detail: {} });
+    await mutate({ actor: ctx.actor, operation: "draft", id: state.id, body: { systems: ["sag_admin", "sag_web"] }, etag: state.etag, idempotencyKey: null });
+    const calls = f.query.mock.calls;
+    expect(calls.some(([, statement]) => statement.includes("UPDATE whats_new.entries SET system_code=@p0"))).toBe(true);
+    expect(calls.filter(([, statement]) => statement.startsWith("INSERT whats_new.entry_systems")).map(c => c[2].system)).toEqual(["sag_web", "sag_admin"]);
+    expect(new Set(calls.map(c => c[0])).size).toBe(1); expect(f.committed).toBe(true);
+  });
+  it("stores the free via independently and snapshots it without rewriting old revisions", async () => {
+    f.query.mockResolvedValue([{ routeKey: 7 }]);
+    await applyEffects({} as sql.Transaction, 1, context().actor, context().now, [{ kind: "routes.replace", routes: normalizeRoutes([
+      { via: "texto", viaText: "Menú principal", submenus: ["Ventas"], option: "Facturas" },
+    ], "publish") }]);
+    const insert = f.query.mock.calls.find(([, statement]) => statement.startsWith("INSERT whats_new.entry_routes"));
+    expect(insert?.[1]).toContain("via_text"); expect(insert?.[2]).toMatchObject({ via: "texto", viaText: "Menú principal" });
+    const levels = f.query.mock.calls.filter(([, statement]) => statement.startsWith("INSERT whats_new.entry_route_levels"));
+    expect(levels[0][2]).toMatchObject({ kind: "via", label: "Menú principal" });
+    expect(f.query.mock.calls.every(([, statement]) => !/UPDATE whats_new.entry_revisions|DELETE FROM whats_new.entry_revisions/.test(statement))).toBe(true);
+  });
+  it("rolls back the whole draft when system insertion fails, rather than saving a partial mirror", async () => {
+    const ctx = context(), state = { ...entry(), status: "borrador" as const, developerId: context().actor.id };
+    f.query.mockImplementation(async (_db, statement) => {
+      if (statement.startsWith("INSERT whats_new.entry_systems")) throw new Error("simulated write failure");
+      return [];
+    });
+    f.contextFor.mockResolvedValue(ctx); f.readEntry.mockResolvedValue({ state, detail: {} });
+    await expect(mutate({ actor: ctx.actor, operation: "draft", id: state.id, body: { systems: ["sag_admin"] }, etag: state.etag, idempotencyKey: null }))
+      .rejects.toThrow("simulated write failure");
+    expect(f.rolledBack).toBe(true); expect(f.committed).toBe(false); expect(f.audit).not.toHaveBeenCalled();
+  });
   function prepareWithdrawal() {
     const ctx = context();
     ctx.actor.areas = new Set(["soporte"]);

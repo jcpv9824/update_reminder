@@ -4,7 +4,8 @@ import { runSqlTransaction } from "./sqlTransaction";
 import { writeSqlAuditLog } from "./auditSqlWriter";
 import { assertCanSeeEntry, mayDeleteEntries, requireDeveloper, requireTester, requireView, requirePermission, access, type WhatsNewActor } from "./whatsNewAccess";
 import { z } from "zod";
-import { WhatsNewError, VIA_LABELS } from "./whatsNewModel";
+import { WhatsNewError } from "./whatsNewModel";
+import { routeViaLabel } from "./whatsNewRoutes";
 import { query, readEntry, requireEtag, contextFor, participantDto, readWhatsNewMediaStates, type Db, type Params, type EntryDetail } from "./whatsNewSqlRepository";
 import * as commands from "./whatsNewCommands";
 import { resolveWhatsNewErpClientName } from "./whatsNewErpClients";
@@ -64,12 +65,16 @@ export async function applyEffects(db: sql.Transaction, key: number, actor: What
           updated_at=@now,updated_by=@actor,last_edited_by_user_key=${userKey} WHERE entry_key=@key;`, values);
         break;
       }
+      case "systems.replace":
+        await run("DELETE FROM whats_new.entry_systems WHERE entry_key=@key;");
+        for (const system of effect.systems) await run("INSERT whats_new.entry_systems(entry_key,system_code) VALUES(@key,@system);", { system });
+        break;
       case "routes.replace":
         await run("DELETE l FROM whats_new.entry_route_levels l JOIN whats_new.entry_routes r ON r.entry_route_key=l.entry_route_key WHERE r.entry_key=@key; DELETE FROM whats_new.entry_routes WHERE entry_key=@key;");
         for (const r of effect.routes) {
-          const [inserted] = await run(`INSERT whats_new.entry_routes(entry_key,route_no,via_code,level_count,display_text,route_hash)
-            OUTPUT inserted.entry_route_key routeKey VALUES(@key,@no,@via,@count,@text,@hash);`, { no: r.routeNo, via: r.via, count: r.levelCount, text: r.displayText, hash: r.routeHash });
-          const parts = [VIA_LABELS[r.via], ...r.submenus, r.option];
+          const [inserted] = await run(`INSERT whats_new.entry_routes(entry_key,route_no,via_code,via_text,level_count,display_text,route_hash)
+            OUTPUT inserted.entry_route_key routeKey VALUES(@key,@no,@via,@viaText,@count,@text,@hash);`, { no: r.routeNo, via: r.via, viaText: r.viaText ?? null, count: r.levelCount, text: r.displayText, hash: r.routeHash });
+          const parts = [routeViaLabel(r), ...r.submenus, r.option];
           for (let i = 0; i < parts.length; i++) await run(`INSERT whats_new.entry_route_levels(entry_route_key,level_no,level_kind,label) VALUES(@route,@no,@kind,@label);`,
             { route: Number(inserted.routeKey), no: i + 1, kind: i === 0 ? "via" : i === parts.length - 1 ? "opcion" : "submenu", label: parts[i] });
         }

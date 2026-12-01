@@ -10,6 +10,22 @@ import { canSeeEntry } from "../lib/whatsNewAccess";
 
 describe("Qué hay de nuevo service contracts", () => {
   beforeEach(() => { mocks.query.mockReset(); mocks.readEntry.mockReset(); mocks.getPool.mockReset().mockResolvedValue(mocks.pool); });
+  it.each(["mejora", "rediseno"])("filters %s as the combined improvement population without multiplying system counts", async type => {
+    mocks.query.mockResolvedValueOnce([{ total: 1 }]).mockResolvedValueOnce([{
+      entry_number: 1, system_code: "sag_web", systems_json: '[{"system_code":"sag_web"},{"system_code":"sag_admin"}]',
+      row_version: Buffer.alloc(8), created_at: new Date(), updated_at: new Date(),
+    }]);
+    const result = await listEntries(context().actor, { type, system: "sag_admin" });
+    expect(result.total).toBe(1); expect(result.items[0]).toMatchObject({ system: "sag_web", systems: ["sag_web", "sag_admin"] });
+    expect(mocks.query).toHaveBeenCalledTimes(2);
+    for (const [, sql, parameters] of mocks.query.mock.calls) {
+      expect(sql).toContain("e.entry_type IN ('mejora','rediseno')");
+      expect(sql).toContain("EXISTS(SELECT 1 FROM whats_new.entry_systems systems_filter");
+      expect(sql).toContain("NOT EXISTS(SELECT 1 FROM whats_new.entry_systems legacy_systems");
+      expect(sql).not.toContain("JOIN whats_new.entry_systems");
+      expect(parameters.system).toBe("sag_admin");
+    }
+  });
   it("gives only the actual responsible actor the withdrawal control and guards retired history", async () => {
     const actor = context().actor;
     const state = { ...entry(), initialTesterId: actor.id };
@@ -162,7 +178,8 @@ describe("Qué hay de nuevo service contracts", () => {
   it("public projection never spreads internal sentinels", () => {
     const result = publicProjection({ public_id: "public", entry_type: "regla_negocio", release_month: "2026-11", title: "Público", primary_route_text: "Ruta",
       body_json: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Público" }] }] }),
-      clientName: "PRIVATE_CLIENT", developer: "PRIVATE_DEV", findings: "PRIVATE_FINDINGS", video: "PRIVATE_VIDEO", source_id: "PRIVATE_ID" }, true);
+      clientName: "PRIVATE_CLIENT", developer: "PRIVATE_DEV", findings: "PRIVATE_FINDINGS", video: "PRIVATE_VIDEO", source_id: "PRIVATE_ID",
+      systems: ["PRIVATE_SYSTEM"], media: { storageBucket: "PRIVATE_BUCKET", objectKey: "PRIVATE_OBJECT" } }, true);
     expect(Object.keys(result).sort()).toEqual(["body", "category", "publicId", "releaseMonth", "summary", "title", "whereToFind"]);
     expect(JSON.stringify(result)).not.toContain("PRIVATE");
   });
@@ -170,5 +187,12 @@ describe("Qué hay de nuevo service contracts", () => {
     const input = { number: "<script>", primaryRoute: "<img src=x>", developer: { displayName: "<iframe>" }, participants: [], requiredActions: [], findings: [], rounds: [], log: [], whatChanged: null };
     const html = renderReport([input as any]);
     expect(html).not.toContain("<script>"); expect(html).not.toContain("<iframe>"); expect(html).toContain("&lt;script&gt;");
+  });
+  it.each(["rediseno", "mejora"])("labels %s and every selected system for new report snapshots only", type => {
+    const input = { number: "QHN-1", type, system: "sag_web", systems: ["sag_web", "sag_clasico", "sag_admin"], primaryRoute: "Ruta",
+      developer: { displayName: "Desarrollo" }, participants: [], requiredActions: [], findings: [], rounds: [], log: [], whatChanged: null };
+    const html = renderReport([input as any]);
+    expect(html).toContain("Mejora o rediseño"); expect(html).toContain("SAG Web, SAG Clásico, SAG Admin");
+    expect(html).not.toContain("sag_web"); expect(input.type).toBe(type);
   });
 });

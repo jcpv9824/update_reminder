@@ -74,7 +74,7 @@ function limitarAncho(width: number) {
   return Math.max(privateImageWidth.min, Math.min(privateImageWidth.max, Math.round(width)));
 }
 
-function VistaImagenPrivada({ node, editor, getPos, updateAttributes }: NodeViewProps) {
+function VistaImagenPrivada({ node, editor, extension, getPos, updateAttributes }: NodeViewProps) {
   const reader = useContext(PrivateImageReaderContext);
   const id = node.attrs.fileId;
   const [attempt, setAttempt] = useState(0);
@@ -108,10 +108,12 @@ function VistaImagenPrivada({ node, editor, getPos, updateAttributes }: NodeView
     arrastre.current = undefined;
     setAnchoTemporal(undefined);
   }
-  const permiteAlLado = valido(id) && permiteTextoLateral(editor, getPos());
-  return <NodeViewWrapper className={`qhdn-imagen-privada${permiteAlLado ? " qhdn-imagen-privada-con-accion" : ""}`} contentEditable={false}>
+  const inline = node.isInline;
+  const permiteAlLado = !inline && extension.options.allowSideAction && valido(id) && permiteTextoLateral(editor, getPos());
+  const Marco = inline ? "span" : "div";
+  return <NodeViewWrapper as={Marco} className={`qhdn-imagen-privada${inline ? " qhdn-imagen-en-linea" : ""}${permiteAlLado ? " qhdn-imagen-privada-con-accion" : ""}`} contentEditable={false}>
     {!valido(id) ? <span>Imagen no disponible.</span> : media?.id !== id || media.attempt !== attempt ? <span role="status">Cargando imagen…</span>
-      : media.url ? <div className="qhdn-imagen-marco" style={ancho === undefined ? { maxWidth: `min(100%, ${MAX_ANCHO_INICIAL_IMAGEN}px)` } : undefined}>
+      : media.url ? <Marco className="qhdn-imagen-marco" style={ancho === undefined ? { maxWidth: `min(100%, ${MAX_ANCHO_INICIAL_IMAGEN}px)` } : undefined}>
         <img ref={imagen} src={media.url} alt={texto} loading="lazy" width={ancho}
           onLoad={() => setAnchoNatural(anchoBase())} />
         {editor.isEditable && <button type="button" className="qhdn-imagen-redimensionar" role="slider"
@@ -155,7 +157,7 @@ function VistaImagenPrivada({ node, editor, getPos, updateAttributes }: NodeView
           onLostPointerCapture={event => cancelarArrastre(event.pointerId)}>
           <MoveDiagonal size={15} aria-hidden="true" />
         </button>}
-      </div> : <span role="status">Imagen no disponible. <button type="button" onClick={() => setAttempt(attempt + 1)}>Reintentar</button></span>}
+      </Marco> : <span role="status">Imagen no disponible. <button type="button" onClick={() => setAttempt(attempt + 1)}>Reintentar</button></span>}
     {permiteAlLado && <button type="button" className="qhdn-imagen-escribir-al-lado"
       aria-label={texto ? `Escribir al lado de la imagen: ${texto}` : "Escribir al lado de la imagen"}
       onClick={() => escribirAlLado(editor, getPos())}>
@@ -172,9 +174,16 @@ function VistaAdjuntoPrivado({ node }: NodeViewProps) {
 // The authorization-aware node view fetches by ID, never via a URL in the document.
 export const ImagenPrivada = Node.create({
   name: "image", group: "block", atom: true, draggable: true,
+  addOptions: () => ({ allowSideAction: true }),
   addAttributes: () => ({ fileId: { default: null, rendered: false }, alt: { default: null }, title: { default: null }, width: { default: null }, height: { default: null } }),
   renderHTML: ({ HTMLAttributes }) => ["div", mergeAttributes(HTMLAttributes, { class: "qhdn-imagen" }), "Imagen privada"],
   addNodeView: () => ReactNodeViewRenderer(VistaImagenPrivada),
+});
+
+export const ImagenPrivadaEnLinea = ImagenPrivada.extend({
+  name: "inlineImage", group: "inline", inline: true, marks: "",
+  renderHTML: ({ HTMLAttributes }) => ["span", mergeAttributes(HTMLAttributes, { class: "qhdn-imagen-en-linea" }), "Imagen privada"],
+  addNodeView: () => ReactNodeViewRenderer(VistaImagenPrivada, { as: "span" }),
 });
 
 export const AdjuntoPrivado = Node.create({

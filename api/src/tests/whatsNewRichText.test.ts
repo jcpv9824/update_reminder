@@ -46,6 +46,22 @@ describe("Qué hay de nuevo rich-text roundtrip", () => {
     expect(result.isEmpty).toBe(true);
   });
 
+  it("roundtrips an inline private image between text without accepting external URLs or block placement", () => {
+    const fileId = "11111111-1111-4111-8111-111111111111";
+    const image: RichNode = { type: "inlineImage", attrs: { fileId, width: 120, alt: "Captura" } };
+    const doc: RichDoc = { type: "doc", content: [{ type: "paragraph", content: [
+      { type: "text", text: "Antes " }, image, { type: "text", text: " después" },
+    ] }] };
+    const result = validateRichDoc(doc, "medio", 20_000);
+    expect(result.doc).toEqual(doc);
+    expect(result.imageFileIds).toEqual([fileId]);
+    expect(result.plainText).toBe("Antes [Imagen: Captura] después");
+    expect(() => validateRichDoc(doc, "compacto", 20_000)).toThrow();
+    expect(() => validateRichDoc({ type: "doc", content: [image] }, "medio", 20_000)).toThrow();
+    image.attrs!.src = "blob:http://localhost/local";
+    expect(() => validateRichDoc(doc, "medio", 20_000)).toThrow();
+  });
+
   const sideText: RichNode = { type: "paragraph", content: [{ type: "text", text: "Texto al lado", marks: [{ type: "bold" }] }] };
   const sideImage: RichNode = { type: "image", attrs: { fileId: "11111111-1111-4111-8111-111111111111", width: 416, alt: "Captura" } };
   it("roundtrips a private image with formatted side text and a separate paragraph beneath", () => {

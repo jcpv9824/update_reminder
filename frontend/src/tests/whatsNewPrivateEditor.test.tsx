@@ -157,6 +157,27 @@ describe("Qué hay de nuevo · editor privado", () => {
     expect(getBlob).not.toHaveBeenCalled();
   });
 
+  it("inserta la imagen en la misma línea y Enter puede moverla al párrafo siguiente", async () => {
+    const image = new File(["fixture"], "en-linea.png", { type: "image/png" });
+    getBlob.mockResolvedValue(image);
+    const initial: DocEnriquecido = { type: "doc", content: [{ type: "paragraph",
+      content: [{ type: "text", text: "antes después" }] }] };
+    const upload = vi.fn(async () => ({ fileId: IMAGE, name: image.name, mime: image.type, bytes: image.size }));
+    render(<EditorEnriquecido valor={initial} ariaLabel="Qué cambió" perfil="medio"
+      archivosPrivados imagenesEnLinea cargarArchivo={upload} />);
+    const textbox = await screen.findByRole("textbox", { name: "Qué cambió" }) as HTMLElement & { editor: Editor };
+    act(() => { textbox.editor.commands.setTextSelection(6); });
+    fireEvent.paste(textbox, { clipboardData: { files: [image], getData: () => "" } });
+    expect(await screen.findByRole("img", { name: image.name })).toBeInTheDocument();
+    expect(textbox.editor.getJSON().content?.[0]?.content?.map(node => node.type)).toEqual(["text", "inlineImage", "text"]);
+    expect(screen.queryByRole("button", { name: /escribir al lado/i })).not.toBeInTheDocument();
+    act(() => {
+      textbox.editor.commands.setTextSelection(6);
+      textbox.editor.commands.splitBlock();
+    });
+    expect(textbox.editor.getJSON().content?.[1]?.content?.[0]?.type).toBe("inlineImage");
+  });
+
   it("permite redimensionar una imagen privada con teclado o arrastre y conserva el ancho en vista previa sin volver a descargarla mientras edita", async () => {
     const initial: DocEnriquecido = { type: "doc", content: [
       { type: "image", attrs: { fileId: IMAGE, alt: "Diagrama redimensionable", width: 320 } },

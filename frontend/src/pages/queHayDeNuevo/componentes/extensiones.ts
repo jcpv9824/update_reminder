@@ -3,7 +3,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import { Color, TextStyle } from "@tiptap/extension-text-style";
 import { Placeholder } from "@tiptap/extensions";
-import { AdjuntoPrivado, ImagenPrivada } from "./archivosPrivados";
+import { AdjuntoPrivado, ImagenPrivada, ImagenPrivadaEnLinea } from "./archivosPrivados";
 import { DocumentoConImagenLateral, ImagenConTexto } from "./imagenConTexto";
 
 /* Extensiones del editor enriquecido. El mismo conjunto valida el JSON en el backend (documento 05). */
@@ -81,7 +81,7 @@ export function formatoTamano(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function extensionesEditor({ placeholder, soloLectura, perfil, archivosPrivados }: { placeholder?: string; soloLectura?: boolean; perfil?: "medio" | "compacto" | "cliente"; archivosPrivados?: boolean } = {}): Extensions {
+export function extensionesEditor({ placeholder, soloLectura, perfil, archivosPrivados, imagenesEnLinea }: { placeholder?: string; soloLectura?: boolean; perfil?: "medio" | "compacto" | "cliente"; archivosPrivados?: boolean; imagenesEnLinea?: boolean } = {}): Extensions {
   const imagenLateral = perfil === "medio" && archivosPrivados;
   return [
     StarterKit.configure({
@@ -101,7 +101,7 @@ export function extensionesEditor({ placeholder, soloLectura, perfil, archivosPr
     }),
     TextStyle,
     Color,
-    ...(imagenLateral ? [DocumentoConImagenLateral, ImagenPrivada, ImagenConTexto, AdjuntoPrivado] :
+    ...(imagenLateral ? [DocumentoConImagenLateral, ImagenPrivada.configure({ allowSideAction: !imagenesEnLinea }), ImagenPrivadaEnLinea, ImagenConTexto, AdjuntoPrivado] :
       !perfil ? [Image.configure({ inline: false, allowBase64: false, HTMLAttributes: { class: "qhdn-imagen" } }), AdjuntoArchivo] : []),
     ...(perfil !== "cliente" ? [Mencion] : []),
     Placeholder.configure({ placeholder: placeholder ?? "" }),

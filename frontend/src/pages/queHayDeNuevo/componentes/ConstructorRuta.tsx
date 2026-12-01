@@ -23,11 +23,13 @@ export function ConstructorRutas({
   onChange,
   error,
   idError,
+  viaLibre = false,
 }: {
   rutas: Ruta[];
   onChange: (rutas: Ruta[]) => void;
   error?: string;
   idError?: string;
+  viaLibre?: boolean;
 }) {
   return (
     <div className="qhdn-constructor-rutas">
@@ -38,6 +40,7 @@ export function ConstructorRutas({
           indice={i}
           invalido={Boolean(error)}
           idError={idError}
+          viaLibre={viaLibre}
           onChange={(r) => onChange(rutas.map((x) => (x.id === ruta.id ? r : x)))}
           onQuitar={i > 0 ? () => onChange(rutas.filter((x) => x.id !== ruta.id)) : undefined}
         />
@@ -61,6 +64,7 @@ function FilaRuta({
   indice,
   invalido,
   idError,
+  viaLibre,
   onChange,
   onQuitar,
 }: {
@@ -68,6 +72,7 @@ function FilaRuta({
   indice: number;
   invalido: boolean;
   idError?: string;
+  viaLibre: boolean;
   onChange: (r: Ruta) => void;
   onQuitar?: () => void;
 }) {
@@ -86,8 +91,9 @@ function FilaRuta({
               {i > 0 && <span className="qhdn-separador-ruta" aria-hidden="true">›</span>}
               <div>
                 <label htmlFor={id}>{etiqueta}</label>
-                {i === 0 ? (
+                {i === 0 && !viaLibre ? (
                   <select id={id} value={nivel.valor} onChange={(e) => onChange(cambiarNivel(ruta, 0, e.target.value))}>
+                    {!VIAS.includes(nivel.valor) && <option value={nivel.valor}>{nivel.valor || "Seleccione una vía"}</option>}
                     {VIAS.map((v) => <option key={v} value={v}>{v}</option>)}
                   </select>
                 ) : (
@@ -95,7 +101,7 @@ function FilaRuta({
                     id={id}
                     value={nivel.valor}
                     maxLength={120}
-                    placeholder={i === total - 1 ? "Nombre de la opción" : "Nombre del submenú"}
+                    placeholder={i === 0 ? "Vía de acceso" : i === total - 1 ? "Nombre de la opción" : "Nombre del submenú"}
                     aria-invalid={invalido && !nivel.valor.trim() ? true : undefined}
                     onChange={(e) => onChange(cambiarNivel(ruta, i, e.target.value))}
                   />

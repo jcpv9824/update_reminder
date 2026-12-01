@@ -6,7 +6,7 @@ describe("Qué hay de nuevo · contrato de producción", () => {
   afterEach(() => vi.restoreAllMocks());
   const draft = () => draftFromForm({ tipo: "mejora", sistema: "sag_web", rutas: [], queCambio: null, acciones: [], cliente: "", asesorInicialId: "", reglasNegocio: [], videos: [] });
   it("descarta la creación definitivamente rechazada para poder enviar los campos corregidos", async () => {
-    const original = draft(); const corrected = { ...draft(), type: "rediseno" as const };
+    const original = draft(); const corrected = { ...draft(), type: "regla_negocio" as const };
     const created = { id: "entry", etag: '"v1"' } as EntryDto;
     const post = vi.spyOn(api, "post").mockRejectedValueOnce(Object.assign(new Error("Campos inválidos"), { status: 400 })).mockResolvedValueOnce(created);
     const save = createDraftSaveSession();
@@ -26,7 +26,7 @@ describe("Qué hay de nuevo · contrato de producción", () => {
     vi.restoreAllMocks();
   });
   it("si se editó después de perder la respuesta, resuelve la creación original y después actualiza por PUT", async () => {
-    const original = draft(); const changed = { ...draft(), type: "rediseno" as const };
+    const original = draft(); const changed = { ...draft(), type: "regla_negocio" as const };
     const created = { id: "entry", etag: '"v1"' } as EntryDto; const updated = { id: "entry", etag: '"v2"' } as EntryDto;
     const post = vi.spyOn(api, "post").mockRejectedValueOnce(Object.assign(new Error("Indisponible"), { status: 503 })).mockResolvedValueOnce(created);
     const put = vi.spyOn(api, "put").mockResolvedValue(updated);
@@ -39,7 +39,7 @@ describe("Qué hay de nuevo · contrato de producción", () => {
     vi.restoreAllMocks();
   });
   it("una actualización fallida tras el replay conserva la identidad y jamás vuelve a crear", async () => {
-    const original = draft(); const changed = { ...draft(), type: "rediseno" as const };
+    const original = draft(); const changed = { ...draft(), type: "regla_negocio" as const };
     const created = { id: "entry", etag: '"v1"' } as EntryDto; const updated = { id: "entry", etag: '"v2"' } as EntryDto;
     const post = vi.spyOn(api, "post").mockRejectedValueOnce(new TypeError("Respuesta perdida")).mockResolvedValueOnce(created);
     const put = vi.spyOn(api, "put").mockRejectedValueOnce(new TypeError("PUT perdido")).mockResolvedValueOnce(updated);
@@ -54,7 +54,7 @@ describe("Qué hay de nuevo · contrato de producción", () => {
   it("mapea campos del formulario sin enviar identidad ni metadatos internos", () => {
     const editable: Parameters<typeof draftFromForm>[0] = { tipo: "nuevo", sistema: "sag_web", rutas: [{ id: "r", niveles: [{ valor: "Barra lateral" }, { valor: "Ventas" }, { valor: "Pedidos" }] }], queCambio: null, acciones: [{ accionId: "reiniciar", nombre: "Reiniciar", texto: null }], cliente: "Empresa", asesorInicialId: "s", reglasNegocio: [], videos: [] };
     const value = draftFromForm(editable, "erp-client-123");
-    expect(value).toEqual({ type: "nuevo", system: "sag_web", routes: [{ via: "barra_lateral", submenus: ["Ventas"], option: "Pedidos" }], whatChanged: null, requiredActions: [{ actionCode: "reiniciar", detail: null }], clientId: "erp-client-123", initialTesterId: "s", attachments: [] });
+    expect(value).toEqual({ type: "nuevo", systems: ["sag_web"], routes: [{ via: "barra_lateral", submenus: ["Ventas"], option: "Pedidos" }], whatChanged: null, requiredActions: [{ actionCode: "reiniciar", detail: null }], clientId: "erp-client-123", initialTesterId: "s", attachments: [] });
     expect(draftFromForm(editable)).not.toHaveProperty("clientId");
     expect(draftFromForm(editable, null)).toHaveProperty("clientId", null);
     expect(draftFromForm({ ...editable, tipo: "mejora" }, "erp-client-123")).not.toHaveProperty("clientId");

@@ -18,21 +18,27 @@ import type {
 
 export const ETIQUETAS_TIPO: Record<TipoEntrada, string> = {
   nuevo: "Nuevo",
-  mejora: "Mejora o cambio de funcionalidad",
+  mejora: "Mejora o rediseño",
   regla_negocio: "Regla de negocio",
   sp_critico: "SP crítico",
-  rediseno: "Rediseño o refactorización",
+  rediseno: "Mejora o rediseño",
 };
 
 export const ETIQUETAS_TIPO_CORTAS: Record<TipoEntrada, string> = {
   nuevo: "Nuevo",
-  mejora: "Mejora",
+  mejora: "Mejora o rediseño",
   regla_negocio: "Regla de negocio",
   sp_critico: "SP crítico",
-  rediseno: "Rediseño",
+  rediseno: "Mejora o rediseño",
 };
 
-export const ETIQUETAS_SISTEMA: Record<Sistema, string> = { sag_web: "SAG Web", sag_clasico: "SAG Clásico" };
+export const ETIQUETAS_SISTEMA: Record<Sistema, string> = { sag_web: "SAG Web", sag_clasico: "SAG Clásico", sag_admin: "SAG Admin" };
+
+/** Un array explícito vacío no recupera accidentalmente el escalar antiguo. */
+export function sistemasEntrada(value: { sistemas?: Sistema[]; sistema?: Sistema | null; systems?: Sistema[]; system?: Sistema | null }): Sistema[] {
+  const selected = value.sistemas ?? value.systems ?? (value.sistema ? [value.sistema] : value.system ? [value.system] : []);
+  return (["sag_web", "sag_clasico", "sag_admin"] as Sistema[]).filter(system => selected.includes(system));
+}
 
 export const ETIQUETAS_ESTADO_QHDN: Record<EstadoEntrada, string> = {
   borrador: "Borrador",
@@ -91,7 +97,7 @@ export function docVacio(doc: DocEnriquecido | null | undefined): boolean {
   if (textoPlano(doc).length > 0) return false;
   let tieneMedio = false;
   const recorrer = (nodo: DocEnriquecido) => {
-    if (nodo.type === "image" || nodo.type === "adjuntoArchivo") tieneMedio = true;
+    if (nodo.type === "image" || nodo.type === "inlineImage" || nodo.type === "adjuntoArchivo") tieneMedio = true;
     nodo.content?.forEach(recorrer);
   };
   recorrer(doc);

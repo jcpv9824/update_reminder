@@ -78,8 +78,9 @@ export function EtiquetaTipo({ tipo }: { tipo: TipoEntrada | null }) {
   return <span className={`qhdn-tipo qhdn-tipo-${tipo}`}>{ETIQUETAS_TIPO_CORTAS[tipo]}</span>;
 }
 
-export function EtiquetaSistema({ sistema }: { sistema: Sistema | null }) {
-  return <span className="qhdn-sistema">{sistema ? ETIQUETAS_SISTEMA[sistema] : "Sin sistema"}</span>;
+export function EtiquetaSistema({ sistema, sistemas }: { sistema: Sistema | null; sistemas?: Sistema[] }) {
+  const values = sistemas ?? (sistema ? [sistema] : []);
+  return <span className="qhdn-sistema">{values.length ? values.map(value => ETIQUETAS_SISTEMA[value]).join(" · ") : "Sin sistema"}</span>;
 }
 
 export function EtiquetaEstadoQhdn({ estado }: { estado: EstadoEntrada | "eliminada" }) {

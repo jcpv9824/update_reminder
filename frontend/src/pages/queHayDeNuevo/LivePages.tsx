@@ -10,12 +10,15 @@ import { EditorEnriquecido, VisorEnriquecido } from "./componentes/EditorEnrique
 import { ErpClientCombobox } from "./componentes/ErpClientCombobox";
 import { docVacio, ETIQUETAS_ESTADO_QHDN, ETIQUETAS_TIPO_CORTAS, rutaTexto, rutaVacia } from "./logica";
 import { createDraftSaveSession, draftFromForm, errorMessage, formFromEntry, mutationOptions, richLayoutVersion, safeDisplayDoc, storagePending, whatsNewApi, type Advisors, type ConfigDto, type EntryDto, type EntrySummary, type ErpClientLookup, type Me, type Page, type ReportInput, type ReportPreview, type RoundDto, type RoundProgress, type SavedReport } from "./contrato";
-import { aceptaDocumentoPrivado, BotonDescargaPrivada, subirArchivoPrivado, tiposVideoPrivado, validarArchivoPrivado, type DestinoArchivoPrivado, type TipoArchivoPrivado } from "./componentes/archivosPrivados";
+import { aceptaDocumentoPrivado, BotonDescargaPrivada, PrivateImageReaderContext, subirArchivoPrivado, tiposVideoPrivado, validarArchivoPrivado, type DestinoArchivoPrivado, type TipoArchivoPrivado } from "./componentes/archivosPrivados";
+import { createPendingImages } from "./componentes/imagenesPendientes";
 import type { Adjunto, DatosFormulario, DocEnriquecido, Sistema, TipoEntrada } from "./tipos";
+import { ETIQUETAS_SISTEMA, sistemasEntrada, VIAS } from "./logica";
+import { routeDtoText } from "./contrato";
 import "./queHayDeNuevo.css";
 
 const base = "/actualizaciones/que-hay-de-nuevo";
-const types: TipoEntrada[] = ["nuevo", "mejora", "regla_negocio", "sp_critico", "rediseno"];
+const types: TipoEntrada[] = ["nuevo", "mejora", "regla_negocio", "sp_critico"];
 const key = ["whats-new"];
 const Scope = createContext<string[]>(key);
 function PrivateScope({ children }: { children: ReactNode }) {
@@ -57,7 +60,7 @@ function RemovalDialog({ title, children, remove, onRemoved, onClose }: { title:
     </div>
   </Dialogo>;
 }
-function RemoveEntryDialog({ entry, onClose, unsaved = false, returnTo = base }: { entry: EntryDto; onClose: () => void; unsaved?: boolean; returnTo?: string }) {
+function RemoveEntryDialog({ entry, onClose, unsaved = false, returnTo = base, onRemoved }: { entry: Pick<EntryDto, "id" | "number" | "etag">; onClose: () => void; unsaved?: boolean; returnTo?: string; onRemoved?: () => void }) {
   const key = useContext(Scope);
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -65,7 +68,8 @@ function RemoveEntryDialog({ entry, onClose, unsaved = false, returnTo = base }:
     // Mark the active detail stale without refetching it before leaving. Lists
     // and the queue refetch when mounted, immediately dropping the entry.
     for (const kind of ["entry", "entries", "queue"]) void qc.invalidateQueries({ queryKey: kind === "entry" ? [...key, kind, entry.id] : [...key, kind], refetchType: "none" });
-    navigate(returnTo, { replace: true });
+    if (onRemoved) onRemoved();
+    else navigate(returnTo, { replace: true });
   }}>
     <p>Se retirará la entrada {entry.number} de las listas y de la publicación pública, si estaba visible. Se conserva el historial y no se enviarán correos.</p>
     {unsaved && <p>Los cambios locales sin guardar no formarán parte del historial.</p>}
@@ -154,7 +158,7 @@ type DeveloperPage = Page<EntrySummary> & { tabCounts?: Record<DeveloperTab, num
 const localDate = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Bogota" });
 function prettyDate(date: string) { const value = new Date(date); return Number.isNaN(value.valueOf()) ? "—" : localDate.format(value); }
 function statusDetail(row: EntrySummary) {
-  if (row.status === "borrador" && (!row.type || !row.system || !row.primaryRoute || !row.summary)) return "Faltan campos";
+  if (row.status === "borrador" && (!row.type || !sistemasEntrada(row).length || !row.primaryRoute || !row.summary)) return "Faltan campos";
   if (row.status === "en_pruebas" && row.holder) return `${row.holder.displayName} · ${row.checklistDone} de ${row.checklistTotal}`;
   if (row.openFindings > 0) return `${row.openFindings} ${row.openFindings === 1 ? "hallazgo vigente" : "hallazgos vigentes"}`;
   return null;
@@ -166,6 +170,7 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
   const [scope, setScope] = useState(me.superAdmin && !canCreate ? "all" : "mine");
   const [type, setType] = useState(""); const [system, setSystem] = useState(""); const [status, setStatus] = useState("");
   const [q, setQ] = useState(""); const [page, setPage] = useState(1);
+  const [removing, setRemoving] = useState<EntrySummary | null>(null);
   const mayListTeam = me.superAdmin === true || can(me, "updates.whats_new.view_all") || can(me, "configuration.whats_new.manage");
   const showAuthor = mayListTeam && scope === "all";
   const filters = { tab, scope: showAuthor ? "all" : "mine", type, system, status, q, page, pageSize: 20 };
@@ -184,7 +189,7 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
     <div className="qhdn-filtros-desarrollador" role="search" aria-label="Filtrar mis entradas">
       {mayListTeam && <label>Ver<select value={scope} onChange={e => change(setScope, e.target.value)}><option value="mine">Mis entradas</option><option value="all">Todo el equipo</option></select></label>}
       <label>Tipo<select value={type} onChange={e => change(setType, e.target.value)}><option value="">Todos</option>{types.map(t => <option key={t} value={t}>{ETIQUETAS_TIPO_CORTAS[t]}</option>)}</select></label>
-      <label>Sistema<select value={system} onChange={e => change(setSystem, e.target.value)}><option value="">Todos</option><option value="sag_web">SAG Web</option><option value="sag_clasico">SAG Clásico</option></select></label>
+      <label>Sistema<select value={system} onChange={e => change(setSystem, e.target.value)}><option value="">Todos</option><option value="sag_web">SAG Web</option><option value="sag_clasico">SAG Clásico</option><option value="sag_admin">SAG Admin</option></select></label>
       <label>Estado<select value={status} onChange={e => change(setStatus, e.target.value)}><option value="">Todos</option>{Object.entries(ETIQUETAS_ESTADO_QHDN).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className="qhdn-filtro-busqueda">Buscar por ruta o texto<input type="search" value={q} maxLength={100} placeholder="Ruta o texto" onChange={e => change(setQ, e.target.value)} /></label>
     </div>
@@ -203,14 +208,15 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
             const detail = statusDetail(e);
             const continueDraft = canCreate && e.status === "borrador" && e.developer.id === me.user.id;
             return <tr key={e.id}><td><EtiquetaTipo tipo={e.type} /></td><td className="qhdn-celda-ruta">{e.primaryRoute || "—"}<small className="qhdn-detalle-estado">{e.number}</small></td>
-              <td className="qhdn-celda-resumen">{e.summary || <span className="texto-ayuda">Sin descripción</span>}</td><td><EtiquetaSistema sistema={e.system} /></td>{showAuthor && <td>{e.developer.displayName}</td>}
+              <td className="qhdn-celda-resumen">{e.summary || <span className="texto-ayuda">Sin descripción</span>}</td><td><EtiquetaSistema sistema={e.system} sistemas={e.systems} /></td>{showAuthor && <td>{e.developer.displayName}</td>}
               <td><EtiquetaEstadoQhdn estado={e.status} />{detail && <small className="qhdn-detalle-estado">{detail}</small>}</td><td><time dateTime={e.createdAt}>{prettyDate(e.createdAt)}</time></td>
-              <td><div className="acciones-tabla"><Link className="qhdn-accion-fila" to={`${base}/${e.id}${continueDraft ? "/editar" : ""}`} aria-label={`${continueDraft ? "Continuar" : "Ver detalle de"} ${e.number}`}>{continueDraft ? "Continuar" : "Ver detalle"}</Link></div></td></tr>;
+              <td><div className="acciones-tabla"><Link className="qhdn-accion-fila" to={`${base}/${e.id}${continueDraft ? "/editar" : ""}`} aria-label={`${continueDraft ? "Continuar" : "Ver detalle de"} ${e.number}`}>{continueDraft ? "Continuar" : "Ver detalle"}</Link>{e.status === "borrador" && e.canDelete === true && <RemoveButton label={`Eliminar ${e.number}`} onClick={() => setRemoving(e)} />}</div></td></tr>;
           })}</tbody>
         </table></div>}
         <PageControl page={page} total={entries.data.total} size={entries.data.pageSize} onChange={setPage} />
       </>}
     </section>
+    {removing && <RemoveEntryDialog entry={removing} onClose={() => setRemoving(null)} onRemoved={() => { setRemoving(null); void entries.refetch(); }} />}
   </>;
 }
 
@@ -237,9 +243,9 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
   const tab = tabs.find(([value]) => value === params.get("tab"))?.[0] ?? tabs[0][0];
   const done = tab === "aprobadas" || tab === "fallidas";
   const result = tab === "aprobadas" ? "sin_errores" : tab === "fallidas" ? "fallidas" : undefined;
-  const type = types.find(value => value === params.get("type")) ?? "";
+  const type = params.get("type") === "rediseno" ? "mejora" : types.find(value => value === params.get("type")) ?? "";
   const requestedSystem = params.get("system");
-  const system = requestedSystem === "sag_web" || requestedSystem === "sag_clasico" ? requestedSystem : "";
+  const system = requestedSystem === "sag_web" || requestedSystem === "sag_clasico" || requestedSystem === "sag_admin" ? requestedSystem : "";
   const rawMonth = params.get("createdMonth") ?? "";
   const createdMonth = rawMonth === "all" ? "" : /^\d{4}-(?:0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : defaultMonth;
   const q = (params.get("q") ?? "").slice(0, 100);
@@ -297,7 +303,7 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
     </div>
     <div className="qhdn-asesor-filtros" role="search" aria-label="Filtrar bandeja de pruebas">
       <label>Tipo<select value={type} onChange={e => change("type", e.target.value)}><option value="">Todos</option>{types.map(t => <option key={t} value={t}>{ETIQUETAS_TIPO_CORTAS[t]}</option>)}</select></label>
-      <label>Sistema<select value={system} onChange={e => change("system", e.target.value)}><option value="">Todos</option><option value="sag_web">SAG Web</option><option value="sag_clasico">SAG Clásico</option></select></label>
+      <label>Sistema<select value={system} onChange={e => change("system", e.target.value)}><option value="">Todos</option><option value="sag_web">SAG Web</option><option value="sag_clasico">SAG Clásico</option><option value="sag_admin">SAG Admin</option></select></label>
       <label>Mes de creación<input type="month" value={createdMonth} onChange={e => change("createdMonth", e.target.value || "all")} /></label>
       <label>Buscar<input type="search" value={q} maxLength={100} placeholder="Ruta o texto" onChange={e => change("q", e.target.value, false, true)} /></label>
       {tab === "sin_probar" && <label className="qhdn-check"><input type="checkbox" checked={!!assignedToMe} onChange={e => change("assignedToMe", e.target.checked ? "true" : "")} />Asignadas a mí inicialmente</label>}
@@ -311,7 +317,7 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
             const person = tab === "sin_probar" ? e.initialAssigneeName : tab === "en_pruebas" ? e.holder?.displayName : e.lastTesterName;
             const personLabel = tab === "sin_probar" ? "Asesor asignado" : tab === "en_pruebas" ? "En pruebas por" : "Última persona que probó";
             return <li key={e.id} className={selected === e.id ? "qhdn-asesor-fila seleccionada" : "qhdn-asesor-fila"}>
-              <div className="qhdn-etiquetas"><strong>{e.number}</strong><EtiquetaTipo tipo={e.type} /><EtiquetaSistema sistema={e.system} />{tab === "aprobadas" && typeof e.showToClients === "boolean" && <span className="qhdn-detalle-estado">{visibilityLabel(e.showToClients, me.publicEnabled)}</span>}</div>
+              <div className="qhdn-etiquetas"><strong>{e.number}</strong><EtiquetaTipo tipo={e.type} /><EtiquetaSistema sistema={e.system} sistemas={e.systems} />{tab === "aprobadas" && typeof e.showToClients === "boolean" && <span className="qhdn-detalle-estado">{visibilityLabel(e.showToClients, me.publicEnabled)}</span>}</div>
               <p>{e.summary || "Sin descripción"}{e.primaryRoute && <small className="qhdn-detalle-estado">{e.primaryRoute}</small>}</p>
               <div className="qhdn-asesor-fila-meta"><span>{personLabel}: <strong>{person || "—"}</strong></span><time dateTime={e.createdAt}>{prettyDate(e.createdAt)}</time>
                 <Link className="qhdn-accion-fila" to={selectEntry(e.id)} preventScrollReset aria-current={selected === e.id ? "location" : undefined} aria-label={`Ver detalle de ${e.number}`}>Ver detalle</Link></div>
@@ -328,7 +334,7 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
   </>;
 }
 
-const emptyForm = (): DatosFormulario => ({ tipo: null, sistema: null, rutas: [rutaVacia()], queCambio: null, acciones: [], cliente: "", asesorInicialId: "", reglasNegocio: [], videos: [] });
+const emptyForm = (): DatosFormulario => ({ tipo: null, sistema: null, sistemas: [], rutas: [rutaVacia()], queCambio: null, acciones: [], cliente: "", asesorInicialId: "", reglasNegocio: [], videos: [] });
 type LiveDraftForm = DatosFormulario & { clientSelection?: ErpClientLookup | null };
 function ReferenceFields({ group, value, onChange, onUpload }: { group: "reglasNegocio" | "videos"; value: Adjunto[]; onChange: (items: Adjunto[]) => void; onUpload?: () => void }) {
   const fieldId = useId();
@@ -360,16 +366,23 @@ function ReferenceFields({ group, value, onChange, onUpload }: { group: "reglasN
   </section>;
 }
 
-function fieldRequirements(form: LiveDraftForm, clientLabel: string | null) {
+function fieldRequirements(form: LiveDraftForm, clientLabel: string | null, saved?: EntryDto) {
   const missing: string[] = [];
   if (!form.tipo) missing.push("tipo");
-  if (!form.sistema) missing.push("sistema");
+  if (!sistemasEntrada(form).length) missing.push("sistema");
   if (!form.rutas.length || form.rutas.some(r => r.niveles.some(n => !n.valor.trim()))) missing.push("rutas");
+  const systems = sistemasEntrada(form);
+  const normalized = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, " ");
+  if (systems.length === 1 && systems[0] === "sag_web" && form.rutas.some(route => {
+    if (VIAS.includes(normalized(route.niveles[0]?.valor ?? ""))) return false;
+    // A persisted historical text route may remain unchanged. A new text route
+    // must not masquerade as one of Web's fixed navigation entries.
+    return !saved?.routes.some(original => original.via === "texto" && normalized(routeDtoText(original)) === normalized(rutaTexto(route)));
+  }) && !missing.includes("rutas")) missing.push("rutas: elige una vía de SAG Web");
   if (docVacio(form.queCambio)) missing.push("qué cambió");
   if (!form.acciones.length) missing.push("acción requerida");
   else if (form.acciones.some(a => docVacio(a.texto))) missing.push("detalle de las acciones");
   if (form.tipo === "nuevo" && !clientLabel) missing.push("cliente del ERP");
-  if (form.tipo === "nuevo" && !form.asesorInicialId) missing.push("asesor inicial");
   return missing;
 }
 function LoadForm({ me, correction = false }: { me: Me; correction?: boolean }) {
@@ -384,6 +397,12 @@ function LoadForm({ me, correction = false }: { me: Me; correction?: boolean }) 
 function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto; correction?: boolean }) {
   const key = useContext(Scope);
   const saveDraft = useMemo(() => createDraftSaveSession(), []);
+  const pendingImages = useMemo(createPendingImages, []);
+  const readStoredImage = useContext(PrivateImageReaderContext);
+  const readImage = useCallback(async (id: string, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    return pendingImages.file(id) ?? readStoredImage(id, signal);
+  }, [pendingImages, readStoredImage]);
   const [form, setForm] = useState<LiveDraftForm>(() => entry ? formFromEntry(entry) : emptyForm());
   const [saved, setSaved] = useState<EntryDto | undefined>(entry); const [note, setNote] = useState<DocEnriquecido | null>(null); const [message, setMessage] = useState("");
   const [editRevision, setEditRevision] = useState(0);
@@ -424,7 +443,24 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
     if (state.conflicted) return Promise.reject(new Error("El borrador tiene una versión más reciente."));
     setDraftPending(true);
     setDraftError(null);
-    const write = saveDraft(draftFromForm(submitted, selection === null ? null : selection?.id), state.saved)
+    const clientId = selection === null ? null : selection?.id;
+    const write = (async () => {
+      if (!pendingImages.has(submitted.queCambio)) return saveDraft(draftFromForm(submitted, clientId), state.saved);
+      // The user's explicit save owns both operations; doing it at paste time
+      // would leave drafts behind when the user cancels or navigates away.
+      let target = state.saved;
+      if (!target) {
+        target = await saveDraft(draftFromForm({ ...submitted, queCambio: pendingImages.withoutPending(submitted.queCambio) }, clientId));
+        state.saved = target;
+        setSaved(target);
+      }
+      const draftId = target.id;
+      const queCambio = await pendingImages.resolve(submitted.queCambio, (file, idempotency) =>
+        subirArchivoPrivado(draftId, file, "imagen", "que_cambio", idempotency));
+      const result = await saveDraft(draftFromForm({ ...submitted, queCambio }, clientId), target);
+      pendingImages.committed(submitted.queCambio);
+      return result;
+    })()
       .then(result => {
         state.saved = result;
         setSaved(result);
@@ -464,12 +500,15 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
   async function upload(file: File, kind: TipoArchivoPrivado, target: DestinoArchivoPrivado) {
     if (!me.storageAvailable || uploadBusy.current || publishing.current) throw new Error("No se puede iniciar otra carga en este momento.");
     validarArchivoPrivado(file, kind);
+    if (!latest.current.saved && !correction && kind === "imagen" && target === "que_cambio") {
+      return pendingImages.add(file);
+    }
     uploadBusy.current = true; setUploading(true); setLocalError("");
     try {
       const current = latest.current.saved;
       if (!current || (target !== "que_cambio" && current.type !== "nuevo")) {
         if (correction) throw new Error("La entrada no admite esta referencia.");
-        throw new Error("Guarda el borrador antes de adjuntar archivos o pegar imágenes.");
+        throw new Error("Guarda el borrador antes de adjuntar documentos o videos.");
       }
       const fingerprint = JSON.stringify([kind, target, file.name, file.size, file.lastModified, file.type]);
       const key = fileKeys.current.get(fingerprint) ?? crypto.randomUUID();
@@ -491,9 +530,9 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
   useUnsavedNavigation(dirty || uploading || draftPending || submitting);
   const formLocked = submitting || op.isPending;
   const mayRemove = !correction && saved?.status === "borrador" && (saved.canDelete ?? entry?.canDelete) === true;
-  const missing = fieldRequirements(form, clientLabel);
+  const missing = fieldRequirements(form, clientLabel, saved);
   const title = correction ? "Corregir y volver a publicar" : saved ? "Editar borrador" : "Nueva entrada";
-  return <>
+  return <PrivateImageReaderContext.Provider value={readImage}>
     <header className="qhdn-formulario-cabecera">
       <Link to={base}>← Volver a mis entradas</Link>
       <h1>{title} · Qué hay de nuevo</h1>
@@ -504,12 +543,15 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
       <form className="tarjeta qhdn-formulario qhdn-formulario-desarrollador" onSubmit={e => { e.preventDefault(); void save(); }}>
         <h2>Datos del cambio</h2>
         <fieldset disabled={correction || formLocked || uploading} className="qhdn-fieldset"><legend>1. Tipo *</legend><div className="qhdn-radios qhdn-chips">{types.map(t => <label key={t} className={`qhdn-radio qhdn-chip qhdn-tipo-${t}`}><input type="radio" name="tipo" checked={form.tipo === t} onChange={() => update({ tipo: t, ...(t !== "nuevo" ? { clientSelection: null, asesorInicialId: "", reglasNegocio: [], videos: [] } : {}) })} />{ETIQUETAS_TIPO_CORTAS[t]}</label>)}</div></fieldset>
-        <fieldset disabled={correction || formLocked} className="qhdn-fieldset"><legend>2. Sistema *</legend><div className="qhdn-radios qhdn-chips">{[["sag_web", "SAG Web"], ["sag_clasico", "SAG Clásico"]].map(([v,l]) => <label className="qhdn-radio qhdn-chip" key={v}><input type="radio" name="sistema" checked={form.sistema === v} onChange={() => update({ sistema: v as Sistema })} />{l}</label>)}</div></fieldset>
+        <fieldset disabled={correction || formLocked} className="qhdn-fieldset"><legend>2. Sistemas *</legend><p className="texto-ayuda">Marca todos los sistemas a los que aplica.</p><div className="qhdn-radios qhdn-chips">{(["sag_web", "sag_clasico", "sag_admin"] as Sistema[]).map(value => <label className="qhdn-check qhdn-chip" key={value}><input type="checkbox" checked={sistemasEntrada(form).includes(value)} onChange={event => {
+          const sistemas = event.target.checked ? [...sistemasEntrada(form), value] : sistemasEntrada(form).filter(system => system !== value);
+          update({ sistemas, sistema: sistemas[0] ?? null });
+        }} />{ETIQUETAS_SISTEMA[value]}</label>)}</div></fieldset>
         <p className="qhdn-autor"><strong>Desarrollador:</strong> {entry?.developer.displayName ?? me.user.displayName} <small>Es quien creó la entrada y no se puede cambiar.</small></p>
-        <fieldset disabled={correction || formLocked} className="qhdn-fieldset"><legend>3. Rutas *</legend><ConstructorRutas rutas={form.rutas} onChange={rutas => update({ rutas })} /></fieldset>
+        <fieldset disabled={correction || formLocked} className="qhdn-fieldset"><legend>3. Rutas *</legend><ConstructorRutas rutas={form.rutas} viaLibre={sistemasEntrada(form).length !== 1 || sistemasEntrada(form)[0] !== "sag_web"} onChange={rutas => update({ rutas })} /></fieldset>
         <section className="qhdn-formulario-seccion"><h3 id="live-what">4. Qué cambió *</h3>
           <p className="texto-ayuda">Explica qué cambió y en qué caso se nota. No incluyas claves ni otros datos sensibles.</p>
-          <EditorEnriquecido valor={form.queCambio} onChange={queCambio => update({ queCambio })} etiquetaId="live-what" perfil="medio" soloLectura={formLocked} archivosPrivados cargarArchivo={me.storageAvailable ? (file, kind) => upload(file, kind, "que_cambio") : undefined} />
+          <EditorEnriquecido valor={form.queCambio} onChange={queCambio => update({ queCambio })} etiquetaId="live-what" perfil="medio" soloLectura={formLocked} archivosPrivados imagenesEnLinea cargarArchivo={me.storageAvailable ? (file, kind) => upload(file, kind, "que_cambio") : undefined} />
         </section>
         <fieldset className="qhdn-fieldset" disabled={formLocked}><legend>5. Acción requerida *</legend>
           <p className="texto-ayuda">Marca las acciones y describe en cada una lo que debe hacer Soporte.</p>
@@ -520,7 +562,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
         {form.tipo === "nuevo" && <fieldset className="qhdn-fieldset qhdn-nuevo-desarrollador" disabled={correction || formLocked}><legend>Solo para desarrollos nuevos</legend>
           <div className="qhdn-pares-desarrollador">
             <ErpClientCombobox name={clientLabel} readOnly={correction} scope={key} lookup={whatsNewApi.lookupErpClients} onSelect={clientSelection => update({ clientSelection })} />
-            <div><label><span aria-hidden="true">7. </span>Asesor a cargo de las pruebas iniciales *<select value={form.asesorInicialId} onChange={e => update({ asesorInicialId: e.target.value })}><option value="">Seleccione un asesor</option>{support.data?.filter(u => u.id !== me.user.id && u.active !== false).map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}</select></label><Feedback error={support.error} /></div>
+            <div><label><span aria-hidden="true">7. </span>Asesor a cargo de las pruebas iniciales (opcional)<select value={form.asesorInicialId} onChange={e => update({ asesorInicialId: e.target.value })}><option value="">Sin asesor asignado</option>{support.data?.filter(u => u.id !== me.user.id && u.active !== false).map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}</select></label><Feedback error={support.error} /></div>
             <ReferenceFields group="reglasNegocio" value={form.reglasNegocio} onChange={reglasNegocio => update({ reglasNegocio })} onUpload={me.storageAvailable && !uploading ? () => rulesInput.current?.click() : undefined} />
             <ReferenceFields group="videos" value={form.videos} onChange={videos => update({ videos })} onUpload={me.storageAvailable && !uploading ? () => videoInput.current?.click() : undefined} />
           </div>
@@ -528,7 +570,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
           <input ref={videoInput} type="file" aria-label="Archivo de video de entrega" accept={tiposVideoPrivado.join(",")} hidden onChange={e => { void addReferenceFile("videos", e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
         </fieldset>}
         {correction && <section className="qhdn-formulario-seccion"><h3 id="live-correction">Nota de corrección</h3><EditorEnriquecido valor={note} onChange={value => { setNote(value); update({}); }} perfil="medio" etiquetaId="live-correction" soloLectura={formLocked} /></section>}
-        {me.storageAvailable && !saved && <p className="texto-ayuda">Guarda el borrador antes de adjuntar archivos o pegar imágenes.</p>}
+        {me.storageAvailable && !saved && <p className="texto-ayuda">Puedes insertar imágenes ahora. Se subirán al guardar o publicar. Los documentos y videos requieren un borrador guardado.</p>}
         {!me.storageAvailable && <p className="texto-ayuda" id="storage-form">{storagePending}</p>}
         {uploading && <p className="texto-ayuda" id="storage-form" role="status">Subiendo archivo a almacenamiento privado…</p>}
         <div className="qhdn-pie-formulario">
@@ -537,7 +579,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
             {mayRemove && <RemoveButton label="Eliminar entrada" disabled={formLocked || draftPending || uploading} onClick={() => {
               if (!inFlightDraft.current && !uploadBusy.current && !publishing.current) setRemoving(true);
             }} />}
-            {correction ? <button type="button" className="primario" disabled={formLocked || uploading} onClick={() => op.mutateAsync(() => whatsNewApi.command(entry!.id, "correct", entry!.etag, { whatChanged: form.queCambio, requiredActions: draftFromForm(form).requiredActions, correctionNote: note, ...richLayoutVersion(entry!.whatChanged) })).then(() => navigate(`${base}/${entry!.id}`)).catch(() => {})}>Corregir y volver a publicar</button> : <>
+            {correction ? <button type="button" className="primario" disabled={formLocked || uploading} onClick={() => op.mutateAsync(() => whatsNewApi.command(entry!.id, "correct", entry!.etag, { whatChanged: form.queCambio, requiredActions: draftFromForm(form).requiredActions, correctionNote: note, ...richLayoutVersion(entry!.whatChanged, form.queCambio) })).then(() => navigate(`${base}/${entry!.id}`)).catch(() => {})}>Corregir y volver a publicar</button> : <>
               <button type="submit" disabled={formLocked || draftPending || uploading || conflict}>Guardar borrador</button>
               <button type="button" className="primario" disabled={formLocked || draftPending || uploading || conflict || missing.length > 0} aria-describedby={missing.length ? missingId : undefined} onClick={() => void save(true)}>Publicar a Soporte</button>
             </>}
@@ -546,12 +588,12 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
         </div>
       </form>
       <aside className="qhdn-panel-lateral qhdn-lateral-desarrollador">
-        <section className="tarjeta qhdn-guia-desarrollador"><h2>¿Qué registrar?</h2><ul><li><strong>Nuevo:</strong> una opción o funcionalidad nueva.</li><li><strong>Mejora:</strong> un cambio a una función existente.</li><li><strong>Regla de negocio:</strong> un cambio de comportamiento.</li><li><strong>SP crítico:</strong> un ajuste técnico urgente.</li><li><strong>Rediseño:</strong> un cambio de estructura o experiencia.</li></ul><p>Indica dónde encontrar el cambio y qué debe validar Soporte.</p></section>
-        <section className="tarjeta qhdn-previa-desarrollador"><h2>Vista previa para Soporte</h2><div className="qhdn-etiquetas"><EtiquetaTipo tipo={form.tipo} /><EtiquetaSistema sistema={form.sistema} /></div><p className="texto-ayuda">{form.rutas[0] ? rutaTexto(form.rutas[0]) || "Sin ruta" : "Sin ruta"}</p><ReadDoc value={form.queCambio} privateMedia /></section>
+        <section className="tarjeta qhdn-guia-desarrollador"><h2>¿Qué registrar?</h2><ul><li><strong>Nuevo:</strong> una opción o funcionalidad nueva.</li><li><strong>Mejora o rediseño:</strong> un cambio de funcionalidad, estructura o experiencia.</li><li><strong>Regla de negocio:</strong> un cambio de comportamiento.</li><li><strong>SP crítico:</strong> un ajuste técnico urgente.</li></ul><p>Indica dónde encontrar el cambio y qué debe validar Soporte.</p></section>
+        <section className="tarjeta qhdn-previa-desarrollador"><h2>Vista previa para Soporte</h2><div className="qhdn-etiquetas"><EtiquetaTipo tipo={form.tipo} /><EtiquetaSistema sistema={form.sistema} sistemas={form.sistemas} /></div><p className="texto-ayuda">{form.rutas[0] ? rutaTexto(form.rutas[0]) || "Sin ruta" : "Sin ruta"}</p><ReadDoc value={form.queCambio} privateMedia /></section>
       </aside>
     </div>
     {removing && saved && <RemoveEntryDialog entry={saved} unsaved={dirty} onClose={() => setRemoving(false)} />}
-  </>;
+  </PrivateImageReaderContext.Provider>;
 }
 
 function LiveEntry({ me, developerView, entryId, returnTo = base, onDirtyChange }: { me: Me; developerView: boolean; entryId?: string; returnTo?: string; onDirtyChange?: (dirty: boolean) => void }) {
@@ -665,7 +707,7 @@ function EntryContent({ me, entry: e, developerView, returnTo, onDirtyChange }: 
   const persistedNotes = e.rounds.flatMap(item => item.notes.map(n => ({ ...n, roundNo: item.roundNo })));
   return <><Link className={developerView ? "qhdn-volver-desarrollador" : undefined} to={returnTo}>{developerView ? "← Volver a mis entradas" : "← Volver a la bandeja"}</Link>
     <header className="qhdn-encabezado qhdn-cabecera-detalle">
-      <div><h1>{developerView ? "Detalle de la entrada" : e.number}</h1><div className="qhdn-etiquetas">{developerView && <span className="qhdn-detalle-identificador">{e.number}</span>}<EtiquetaTipo tipo={e.type} /><EtiquetaSistema sistema={e.system} /><EtiquetaEstadoQhdn estado={e.status} /></div></div>
+      <div><h1>{developerView ? "Detalle de la entrada" : e.number}</h1><div className="qhdn-etiquetas">{developerView && <span className="qhdn-detalle-identificador">{e.number}</span>}<EtiquetaTipo tipo={e.type} /><EtiquetaSistema sistema={e.system} sistemas={e.systems} /><EtiquetaEstadoQhdn estado={e.status} /></div></div>
       {developerView && author && e.status === "borrador" && <Link className="qhdn-boton-primario-enlace" to={`${base}/${e.id}/editar`}>Continuar edición</Link>}
     </header>
     {developerView && (e.status !== "borrador" || !author) && <p className="alerta alerta-info qhdn-aviso-desarrollador"><strong>Solo lectura.</strong> {(author || manage) && ["sin_probar", "fallida"].includes(e.status) ? "Usa la acción de corrección para modificar el cambio y devolverlo a Soporte." : "En este estado no puedes editar la entrada."}</p>}
@@ -692,7 +734,7 @@ function EntryContent({ me, entry: e, developerView, returnTo, onDirtyChange }: 
           <><dt>Asesor asignado</dt><dd>{e.initialAssigneeName || "—"}</dd><dt>En pruebas por</dt><dd>{round?.holderName || "—"}</dd><dt>Última persona que probó</dt><dd>{e.lastTesterName || "—"}</dd></>}
         {e.clientName && <><dt>Cliente</dt><dd>{e.clientName}</dd></>}<dt>Creada</dt><dd><time dateTime={e.createdAt}>{prettyDate(e.createdAt)}</time></dd>
       </dl>
-      <h3>Dónde se encuentra</h3><ul>{e.routes.map((r,i) => <li key={i}>{[r.via === "barra_lateral" ? "Barra lateral" : "Barra de navegación", ...r.submenus, r.option].join(" › ")}</li>)}</ul><h3>Qué cambió</h3><ReadDoc value={e.whatChanged} privateMedia />
+      <h3>Dónde se encuentra</h3><ul>{e.routes.map((r,i) => <li key={i}>{routeDtoText(r)}</li>)}</ul><h3>Qué cambió</h3><ReadDoc value={e.whatChanged} privateMedia />
       <h3>Acción requerida</h3>{e.requiredActions.map(a => <section key={a.code}><h4>{a.label}</h4><ReadDoc value={a.detail} /></section>)}
       {e.attachments.length > 0 && <section><h3>Referencias internas</h3><ul>{e.attachments.map((a,i) => <li key={i}>{a.group === "video" ? "Video" : "Reglas de negocio"}: {a.kind === "archivo" ? <BotonDescargaPrivada id={a.fileId} name={a.name || "Archivo adjunto"} /> : /^https:\/\//i.test(a.url) ? <a href={a.url} target="_blank" rel="noopener noreferrer">{a.label || a.url}</a> : "Enlace no disponible"}</li>)}</ul></section>}
     </section><aside className="qhdn-panel-lateral">

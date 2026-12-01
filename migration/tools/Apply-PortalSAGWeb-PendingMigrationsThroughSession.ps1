@@ -16,6 +16,8 @@ param(
   [switch]$AuthorizeCatalogSagExactDomainProduction,
   [switch]$ChecklistsOnly,
   [switch]$AuthorizeChecklistsProduction,
+  [switch]$WhatsNewEditorOnly,
+  [switch]$AuthorizeWhatsNewEditorProduction,
 
   [switch]$IncludeCatalogOwnerPublisher,
 
@@ -30,6 +32,22 @@ param(
 )
 
 $ErrorActionPreference='Stop'
+if($WhatsNewEditorOnly -and ($IncludeWhatsNew -or $WhatsNewOnly -or $WhatsNewRetentionOnly -or
+    $AuthorizeRetentionProduction -or $CatalogSagExactDomainOnly -or $AuthorizeCatalogSagExactDomainProduction -or
+    $ChecklistsOnly -or $AuthorizeChecklistsProduction -or $IncludeCatalog -or $IncludeCatalogOwnerPublisher -or
+    $IncludeCatalogErpOwnerPublisher -or $IncludeCatalogObservedInventory -or $IncludeCatalogDirectoryV2 -or
+    $IncludeScheduleLifecycle -or $AuthorizeScheduleProcedureGrants)){
+  throw 'Use -WhatsNewEditorOnly without other migration flags to apply only 086.'
+}
+if($WhatsNewEditorOnly -and -not $PSBoundParameters.ContainsKey('Environment')){
+  throw 'Select an explicit -Environment for migration 086.'
+}
+if($AuthorizeWhatsNewEditorProduction -and (-not $WhatsNewEditorOnly -or $Environment -ne 'production')){
+  throw '-AuthorizeWhatsNewEditorProduction is only valid for production migration 086.'
+}
+if($WhatsNewEditorOnly -and $Environment -eq 'production' -and -not $AuthorizeWhatsNewEditorProduction){
+  throw 'Migration 086 requires separate production authorization.'
+}
 if($ChecklistsOnly -and ($IncludeWhatsNew -or $WhatsNewOnly -or $WhatsNewRetentionOnly -or
     $AuthorizeRetentionProduction -or $CatalogSagExactDomainOnly -or $AuthorizeCatalogSagExactDomainProduction -or
     $IncludeCatalog -or $IncludeCatalogOwnerPublisher -or $IncludeCatalogErpOwnerPublisher -or
@@ -136,6 +154,89 @@ foreach($line in Get-Content -LiteralPath $manifestPath){
   if($line -match '^([a-fA-F0-9]{64})\s{2}(.+\.sql)$'){
     $manifest[$Matches[2]]=$Matches[1].ToLowerInvariant()
   }
+}
+
+if($WhatsNewEditorOnly){
+  $editorName='086_whats_new_editor_systems.sql'
+  $editorPath=Join-Path $sqlDirectory $editorName
+  if(-not (Test-Path -LiteralPath $editorPath -PathType Leaf) -or -not $manifest.ContainsKey($editorName)){
+    throw "Novedades editor deployment package validation failed for $editorName. Nothing was written."
+  }
+  $editorBytes=[IO.File]::ReadAllBytes($editorPath)
+  $editorHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($editorBytes)).ToLowerInvariant()
+  if($editorHash -cne $manifest[$editorName]){
+    throw "Novedades editor deployment package validation failed for $editorName. Nothing was written."
+  }
+  $predecessor='062_whats_new_entries_and_testing.sql'
+  $preflight=Invoke-SessionSql -Mode read -TimeoutSeconds 120 -MaxRows 1 -Sql @'
+SELECT CONVERT(varchar(64),script_sha256,2) AS script_sha256
+FROM migration.schema_migrations WHERE migration_version='062' AND succeeded=1;
+'@
+  $row=$preflight.resultSets[0].rows | Select-Object -First 1
+  if(-not $row -or -not $manifest.ContainsKey($predecessor) -or ([string]$row.script_sha256).ToLowerInvariant() -cne $manifest[$predecessor]){
+    throw 'Migration 086 requires the exact applied migration 062. Nothing was written.'
+  }
+  $status=Invoke-SessionSql -Mode read -TimeoutSeconds 120 -MaxRows 1 -Sql @'
+SELECT CONVERT(varchar(64),script_sha256,2) AS script_sha256,succeeded
+FROM migration.schema_migrations WHERE migration_version='086';
+'@
+  $row=$status.resultSets[0].rows | Select-Object -First 1
+  if($row -and (([string]$row.script_sha256).ToLowerInvariant() -cne $editorHash -or $row.succeeded -ne $true)){
+    throw 'Migration history for 086 conflicts with the reviewed script. Nothing was written.'
+  }
+
+  if(-not $row){
+    if($Environment -eq 'production'){
+      & (Join-Path $PSScriptRoot 'Assert-PortalSAGWeb-RecentProductionBackup.ps1') -SessionDirectory $SessionDirectory
+    }
+    $editorSqlLiteral=[Text.Encoding]::UTF8.GetString($editorBytes).Replace("'","''")
+    $null=Invoke-SessionSql -Mode write -TimeoutSeconds 900 -MaxRows 1 -Sql @"
+IF @@TRANCOUNT<>0
+BEGIN
+  RAISERROR(N'Migration 086 needs a dedicated session with no open transaction.',16,1);
+  RETURN;
+END;
+SET XACT_ABORT ON;
+BEGIN TRY
+  BEGIN TRANSACTION;
+  EXEC sys.sp_executesql N'$editorSqlLiteral';
+  -- The inner app lock remains held until this outer transaction commits.
+  IF EXISTS(SELECT 1 FROM migration.schema_migrations WHERE migration_version='086')
+    THROW 53598,N'Migration history changed concurrently; retry the reviewed runner.',1;
+  INSERT migration.schema_migrations(migration_version,script_name,script_sha256,duration_ms,succeeded)
+  VALUES ('086',N'$editorName',0x$editorHash,0,1);
+  COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+  IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+  THROW;
+END CATCH;
+"@
+  }
+
+  $ok=Invoke-SessionSql -Mode read -TimeoutSeconds 120 -MaxRows 1 -Sql @"
+SELECT CAST(CASE WHEN
+  EXISTS (SELECT 1 FROM migration.schema_migrations WHERE migration_version='086' AND script_sha256=0x$editorHash AND succeeded=1)
+  AND OBJECT_ID(N'whats_new.entry_systems',N'U') IS NOT NULL
+  AND COL_LENGTH(N'whats_new.entry_routes',N'via_text')=240
+  AND COLUMNPROPERTY(OBJECT_ID(N'whats_new.entry_routes'),N'via_text',N'AllowsNull')=1
+  AND OBJECT_ID(N'whats_new.CK_entries_nuevo_publish',N'C') IS NULL
+  AND (SELECT COUNT(*) FROM sys.check_constraints WHERE is_disabled=0 AND is_not_trusted=0 AND object_id IN
+    (OBJECT_ID(N'whats_new.CK_entries_system'), OBJECT_ID(N'whats_new.CK_entries_complete'),
+     OBJECT_ID(N'whats_new.CK_entries_nuevo_fields'), OBJECT_ID(N'whats_new.CK_entry_routes_via'),
+     OBJECT_ID(N'whats_new.CK_entry_systems_code')))=5
+  AND (SELECT COUNT(*) FROM sys.foreign_keys WHERE is_disabled=0 AND is_not_trusted=0 AND object_id IN
+    (OBJECT_ID(N'whats_new.FK_entries_initial_tester'),OBJECT_ID(N'whats_new.FK_entry_systems_entry')))=2
+  AND EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'whats_new.entry_systems')
+    AND name=N'PK_entry_systems' AND is_primary_key=1 AND is_disabled=0)
+  AND (SELECT COUNT(*) FROM sys.database_permissions WHERE class=1 AND minor_id=0
+    AND major_id=OBJECT_ID(N'whats_new.entry_systems') AND grantee_principal_id=DATABASE_PRINCIPAL_ID(N'portal_runtime')
+    AND ((state='G' AND permission_name IN ('SELECT','INSERT','DELETE')) OR (state='D' AND permission_name='UPDATE')))=4
+  THEN 1 ELSE 0 END AS bit) AS whats_new_editor_ready;
+"@
+  if($ok.resultSets[0].rows[0].whats_new_editor_ready -ne $true){throw 'Migration 086 post-verification failed.'}
+  Write-Host "$expectedDatabase migration 086 is applied and verified." -ForegroundColor Green
+  return
 }
 
 if($ChecklistsOnly){

@@ -16,15 +16,19 @@ const Segment = z.string().max(LIMITS.segment, `Cada nivel admite hasta ${LIMITS
 
 export const RouteInputSchema = z.object({
   via: z.enum(VIA_CODES),
+  viaText: Segment.optional(),
   submenus: z.array(Segment).max(LIMITS.submenusMax, `Se admiten hasta ${LIMITS.submenusMax} submenús.`),
   option: Segment,
-}).strict();
+}).strict().superRefine((route, ctx) => {
+  if (route.via !== "texto" && route.viaText !== undefined) ctx.addIssue({ code: "custom", path: ["viaText"], message: "La vía fija no admite texto adicional." });
+});
 
 export type RouteInput = z.infer<typeof RouteInputSchema>;
 
 export type NormalizedRoute = {
   routeNo: number;
   via: ViaCode;
+  viaText?: string;
   submenus: string[];
   option: string;
   levelCount: number;
@@ -37,12 +41,15 @@ function clean(value: string): string {
   return value.normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
-export function routeDisplayText(route: Pick<NormalizedRoute, "via" | "submenus" | "option">): string {
-  return [VIA_LABELS[route.via], ...route.submenus, route.option].filter((part) => part.length > 0).join(" › ");
+export function routeViaLabel(route: Pick<NormalizedRoute, "via" | "viaText">): string {
+  return route.via === "texto" ? route.viaText ?? "" : VIA_LABELS[route.via];
+}
+export function routeDisplayText(route: Pick<NormalizedRoute, "via" | "viaText" | "submenus" | "option">): string {
+  return [routeViaLabel(route), ...route.submenus, route.option].filter((part) => part.length > 0).join(" › ");
 }
 
-export function routeHash(route: Pick<NormalizedRoute, "via" | "submenus" | "option">): Buffer {
-  const key = [route.via, ...route.submenus.map(normalizeForCompare), normalizeForCompare(route.option)].join("\u001f");
+export function routeHash(route: Pick<NormalizedRoute, "via" | "viaText" | "submenus" | "option">): Buffer {
+  const key = [route.via, ...(route.via === "texto" ? [normalizeForCompare(route.viaText ?? "")] : []), ...route.submenus.map(normalizeForCompare), normalizeForCompare(route.option)].join("\u001f");
   return createHash("sha256").update(key, "utf8").digest();
 }
 
@@ -63,13 +70,14 @@ export function normalizeRoutes(input: RouteInput[], mode: "draft" | "publish"):
     const parsed = RouteInputSchema.parse(raw);
     const submenus = parsed.submenus.map(clean);
     const option = clean(parsed.option);
-    const complete = submenus.length >= LIMITS.submenusMin && submenus.every((part) => part.length > 0) && option.length > 0;
+    const viaText = parsed.via === "texto" ? clean(parsed.viaText ?? "") : undefined;
+    const complete = (parsed.via !== "texto" || !!viaText) && submenus.length >= LIMITS.submenusMin && submenus.every((part) => part.length > 0) && option.length > 0;
     if (mode === "publish" && !complete) {
       throw new WhatsNewError(422, "validacion_publicacion", "Faltan campos para publicar.", {
         fields: [`routes[${index}]`],
       });
     }
-    const route = { via: parsed.via, submenus, option };
+    const route = { via: parsed.via, ...(viaText !== undefined ? { viaText } : {}), submenus, option };
     const hash = routeHash(route);
     const hex = hash.toString("hex");
     if (seen.has(hex)) {

@@ -6,7 +6,7 @@ import type { JSONContent } from "@tiptap/core";
 export type DocEnriquecido = JSONContent;
 
 export type TipoEntrada = "nuevo" | "mejora" | "regla_negocio" | "sp_critico" | "rediseno";
-export type Sistema = "sag_web" | "sag_clasico";
+export type Sistema = "sag_web" | "sag_clasico" | "sag_admin";
 export type EstadoEntrada = "borrador" | "sin_probar" | "en_pruebas" | "fallida" | "probado" | "archivada";
 export type Area = "Soporte" | "Desarrollo" | "Ventas" | "Administrativa";
 export type Vision = "desarrollador" | "asesor";
@@ -71,6 +71,8 @@ export type Entrada = {
   idPublico: string;
   tipo: TipoEntrada | null;
   sistema: Sistema | null;
+  /** Lista canónica; el escalar se conserva para leer el prototipo histórico. */
+  sistemas?: Sistema[];
   rutas: Ruta[];
   queCambio: DocEnriquecido | null;
   acciones: AccionRequerida[];
@@ -119,7 +121,7 @@ export type ReporteEnviado = {
 /** Lo que el formulario del desarrollador puede escribir. */
 export type DatosFormulario = Pick<
   Entrada,
-  "tipo" | "sistema" | "rutas" | "queCambio" | "acciones" | "cliente" | "asesorInicialId" | "reglasNegocio" | "videos"
+  "tipo" | "sistema" | "sistemas" | "rutas" | "queCambio" | "acciones" | "cliente" | "asesorInicialId" | "reglasNegocio" | "videos"
 >;
 
 export type ConfiguracionQhdn = {

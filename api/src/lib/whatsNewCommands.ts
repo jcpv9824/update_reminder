@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { access, assertMayTest, canDeleteEntry, requireDeveloper, requirePermission, requireTester, type WhatsNewActor } from "./whatsNewAccess";
 import {
-  ENTRY_TYPES, LIMITS, SYSTEM_CODES, WhatsNewError, bogotaMonth,
+  ENTRY_TYPES, LIMITS, SYSTEM_CODES, WhatsNewError, bogotaMonth, canonicalSystems, entrySystems,
   type AreaCode, type EntryStatus, type EntryType, type FileTarget, type LogAction, type SystemCode,
 } from "./whatsNewModel";
 import {
@@ -35,6 +35,8 @@ export type EntryState = {
   status: EntryStatus;
   type: EntryType | null;
   system: SystemCode | null;
+  /** Absent only on legacy in-memory callers; SQL reads always hydrate the set. */
+  systems?: SystemCode[];
   whatChanged: RichDoc | null;
   clientName: string | null;
   initialTesterId: string | null;
@@ -101,6 +103,7 @@ export type EntryPatch = Partial<{
 export type Effect =
   | { kind: "files.promote"; fileIds: string[] }
   | { kind: "entry.patch"; patch: EntryPatch }
+  | { kind: "systems.replace"; systems: SystemCode[] }
   | { kind: "routes.replace"; routes: NormalizedRoute[] }
   | { kind: "actions.replace"; actions: ActionValue[] }
   | { kind: "attachments.replace"; attachments: AttachmentIn[] }
@@ -140,23 +143,28 @@ const AttachmentInSchema = z.discriminatedUnion("kind", [
 export type AttachmentIn = z.infer<typeof AttachmentInSchema>;
 
 export const DraftInSchema = z.object({
-  type: z.enum(ENTRY_TYPES).nullable().optional(),
+  type: z.enum(ENTRY_TYPES).transform(type => type === "rediseno" ? "mejora" as const : type).nullable().optional(),
   system: z.enum(SYSTEM_CODES).nullable().optional(),
+  systems: z.array(z.enum(SYSTEM_CODES)).max(30).transform(canonicalSystems).optional(),
   routes: z.array(RouteInputSchema).max(LIMITS.routes).optional(),
   whatChanged: RichIn.optional(),
-  editorLayoutVersion: z.literal(1).optional(),
+  editorLayoutVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   requiredActions: z.array(z.object({ actionCode: z.string().trim().min(2).max(40), detail: RichIn }).strict())
     .max(LIMITS.actions).optional(),
   clientId: z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i).transform((s) => s.toLowerCase()).nullable().optional(),
   initialTesterId: z.string().trim().min(1).max(150).nullable().optional(),
   attachments: z.array(AttachmentInSchema).max(LIMITS.attachmentsPerGroup * 2).optional(),
-}).strict();
+}).strict().superRefine((input, ctx) => {
+  if (input.systems !== undefined && input.system !== undefined && input.system !== (input.systems[0] ?? null)) {
+    ctx.addIssue({ code: "custom", path: ["system"], message: "El sistema escalar debe coincidir con el conjunto de sistemas." });
+  }
+});
 /** Canonical client name is passed only by the write service after ERP authorization and lookup. */
 export type DraftIn = Omit<z.infer<typeof DraftInSchema>, "clientId"> & { clientName?: string | null };
 
 export const CorrectInSchema = z.object({
   whatChanged: RichIn,
-  editorLayoutVersion: z.literal(1).optional(),
+  editorLayoutVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   requiredActions: z.array(z.object({ actionCode: z.string().trim().min(2).max(40), detail: RichIn }).strict())
     .min(1).max(LIMITS.actions),
   correctionNote: RichIn,
@@ -319,10 +327,10 @@ function promotionEffect(ctx: CommandContext, ids: readonly string[]): Effect[] 
 }
 
 /** Campos que faltan para publicar (se muestran como «Faltan campos» en el borrador). */
-export function missingFieldsForPublish(state: Pick<EntryState, "type" | "system" | "routes" | "whatChanged" | "actions" | "initialTesterId" | "clientName">): string[] {
+export function missingFieldsForPublish(state: Pick<EntryState, "type" | "system" | "systems" | "routes" | "whatChanged" | "actions" | "initialTesterId" | "clientName">): string[] {
   const missing: string[] = [];
   if (!state.type) missing.push("type");
-  if (!state.system) missing.push("system");
+  if (!entrySystems(state).length) missing.push("systems");
   let routesOk = state.routes.length > 0;
   try {
     normalizeRoutes(state.routes, "publish");
@@ -337,7 +345,6 @@ export function missingFieldsForPublish(state: Pick<EntryState, "type" | "system
   });
   if (state.type === "nuevo") {
     if (!state.clientName?.trim()) missing.push("clientId");
-    if (!state.initialTesterId) missing.push("initialTesterId");
   }
   return missing;
 }
@@ -368,10 +375,22 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
   const fileIds: string[] = [];
   const patch: EntryPatch = {};
   const type = input.type !== undefined ? input.type : state.type;
+  const previousSystems = entrySystems(state);
+  const editsSelection = input.system !== undefined || input.routes !== undefined;
+  if (editsSelection && input.systems === undefined &&
+      (previousSystems.length > 1 || previousSystems.includes("sag_admin") || state.routes.some(route => route.via === "texto"))) {
+    throw new WhatsNewError(409, "editor_desactualizado", "Actualice la página para editar los sistemas y las rutas de esta entrada.");
+  }
+  const systems = input.systems !== undefined ? canonicalSystems(input.systems)
+    : input.system !== undefined ? input.system ? [input.system] : [] : previousSystems;
+  const legacyClassicSelection = input.systems === undefined && input.system === "sag_clasico";
   const cleared: string[] = [];
 
-  if (input.type !== undefined) patch.type = input.type;
-  if (input.system !== undefined) patch.system = input.system;
+  if (input.type !== undefined) patch.type = type;
+  if (input.systems !== undefined || input.system !== undefined) {
+    patch.system = systems[0] ?? null;
+    effects.push({ kind: "systems.replace", systems });
+  }
 
   const nuevoFields = input.clientName !== undefined || input.initialTesterId !== undefined || input.attachments !== undefined;
   if (type !== "nuevo") {
@@ -392,8 +411,9 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
   } else {
     if (input.clientName !== undefined) patch.clientName = input.clientName ? input.clientName : null;
     if (input.initialTesterId !== undefined) {
-      if (input.initialTesterId && !ctx.users.get(input.initialTesterId)) {
-        throw new WhatsNewError(400, "solicitud_invalida", "El asesor a cargo no existe.");
+      const tester = input.initialTesterId ? ctx.users.get(input.initialTesterId) : null;
+      if (input.initialTesterId && (!tester?.active || !tester.areas.includes("soporte"))) {
+        throw new WhatsNewError(400, "solicitud_invalida", "El asesor a cargo debe ser un usuario activo de Soporte.");
       }
       patch.initialTesterId = input.initialTesterId;
     }
@@ -407,7 +427,22 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
   let routes = state.routes;
   if (input.routes !== undefined) {
     const normalized = normalizeRoutes(input.routes, "draft");
-    routes = normalized.map(({ via, submenus, option }) => ({ via, submenus, option }));
+    const previous = normalizeRoutes(state.routes, "draft");
+    const webOnly = systems.length === 1 && systems[0] === "sag_web";
+    for (const route of normalized) {
+      const unchanged = previous.some(old => old.routeHash.equals(route.routeHash));
+      const blankPlaceholder = (route.via === "texto" || (input.systems === undefined && input.system === null)) &&
+        !route.viaText && !route.option && route.submenus.every(part => !part);
+      if (!systems.length && !unchanged && !blankPlaceholder) {
+        throw new WhatsNewError(400, "solicitud_invalida", "Seleccione los sistemas antes de agregar una ruta.");
+      }
+      if (systems.length && !unchanged && (webOnly || legacyClassicSelection ? route.via === "texto" : route.via !== "texto")) {
+        throw new WhatsNewError(400, "solicitud_invalida", webOnly
+          ? "SAG Web usa Barra de navegación o Barra lateral."
+          : "Escriba el primer nivel para los sistemas seleccionados.");
+      }
+    }
+    routes = normalized.map(({ via, viaText, submenus, option }) => ({ via, ...(viaText !== undefined ? { viaText } : {}), submenus, option }));
     effects.push({ kind: "routes.replace", routes: normalized });
     patch.primaryRouteText = normalized[0]?.displayText ?? null;
     patch.routeSearchText = routeSearchText(normalized);
@@ -438,7 +473,7 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
   effects.unshift(...promotionEffect(ctx, fileIds), { kind: "entry.patch", patch });
   if (shouldLog(state, "editar_borrador", ctx)) effects.push(log(state, "editar_borrador", null));
   const missingFields = missingFieldsForPublish({
-    type, system: input.system !== undefined ? input.system : state.system, routes, whatChanged, actions,
+    type, system: systems[0] ?? null, systems, routes, whatChanged, actions,
     clientName: patch.clientName !== undefined ? patch.clientName : (type === "nuevo" ? state.clientName : null),
     initialTesterId: patch.initialTesterId !== undefined ? patch.initialTesterId : (type === "nuevo" ? state.initialTesterId : null),
   });
@@ -453,8 +488,8 @@ export function decidePublish(ctx: CommandContext, state: EntryState): CommandRe
     throw new WhatsNewError(422, "validacion_publicacion", "Faltan campos para publicar.", { fields: missing });
   }
   const routes = normalizeRoutes(state.routes, "publish");
-  if (state.type === "nuevo") {
-    const tester = ctx.users.get(state.initialTesterId ?? "");
+  if (state.type === "nuevo" && state.initialTesterId) {
+    const tester = ctx.users.get(state.initialTesterId);
     if (!tester || !tester.active || !tester.areas.includes("soporte")) {
       throw new WhatsNewError(422, "validacion_publicacion", "Faltan campos para publicar.", { fields: ["initialTesterId"] });
     }
@@ -556,7 +591,15 @@ export function decideCorrect(ctx: CommandContext, state: EntryState, input: Cor
 }
 
 function assertCurrentEditor(doc: RichDoc | null, version?: number) {
-  if (version !== 1 && doc?.content?.some(node => node.type === "imageWithText")) {
+  const pending = [...(doc?.content ?? [])];
+  let required = 0;
+  while (pending.length && required < 2) {
+    const node = pending.pop()!;
+    if (node.type === "inlineImage") required = 2;
+    else if (node.type === "imageWithText") required = 1;
+    if (node.content) pending.push(...node.content);
+  }
+  if ((version ?? 0) < required) {
     throw new WhatsNewError(409, "editor_desactualizado", "Este borrador usa un formato nuevo. Recargue el Portal antes de editarlo.");
   }
 }

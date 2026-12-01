@@ -133,6 +133,18 @@ describe("Qué hay de nuevo domain gates", () => {
       .toBe("80235e8a-1234-fabc-fabc-230e54234a23");
     expect(DraftInSchema.parse({ clientId: null }).clientId).toBeNull();
   });
+  it("blocks both old editor versions from dropping persisted inline images", () => {
+    const ctx = context(); ctx.actor.id = "developer";
+    const state: EntryState = { ...entry(), status: "borrador", whatChanged: { type: "doc", content: [
+      { type: "paragraph", content: [{ type: "inlineImage", attrs: { fileId: ctx.newId() } }] },
+    ] } };
+    for (const editorLayoutVersion of [undefined, 1] as const) {
+      expect(() => decideSaveDraft(ctx, state, { whatChanged: doc, editorLayoutVersion }))
+        .toThrow(expect.objectContaining({ status: 409, code: "editor_desactualizado" }));
+    }
+    expect(decideSaveDraft(ctx, state, { whatChanged: doc, editorLayoutVersion: 2 }).effects[0])
+      .toMatchObject({ kind: "entry.patch", patch: { whatChanged: doc } });
+  });
   it("preserves a prior client snapshot unless a new selection is saved or it is cleared", () => {
     const ctx = context();
     const state = { ...entry(), type: "nuevo" as const, status: "borrador" as const, developerId: ctx.actor.id, clientName: "Histórico" };

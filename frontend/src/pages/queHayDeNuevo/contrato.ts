@@ -1,15 +1,16 @@
 import { api } from "../../api/client";
+import { sistemasEntrada, VIAS } from "./logica";
 import type { Adjunto, DatosFormulario, DocEnriquecido, EstadoEntrada, Sistema, TipoEntrada } from "./tipos";
 
 export type Me = { user: { id: string; displayName: string; email: string }; views: string[]; defaultView: string | null; areas: string[]; permissions: string[]; publicEnabled: boolean; storageAvailable: boolean; clientCatalogAvailable: boolean; canUseSavedReports?: boolean; superAdmin?: boolean };
-export type RouteDto = { via: "barra_lateral" | "barra_navegacion"; submenus: string[]; option: string };
+export type RouteDto = { via: "barra_lateral" | "barra_navegacion" | "texto"; viaText?: string; submenus: string[]; option: string };
 export type ActionDto = { code: string; label: string; detail: DocEnriquecido | null };
 export type AttachmentDto = { group: "reglas_negocio" | "video"; kind: "enlace"; url: string; label?: string | null } | { group: "reglas_negocio" | "video"; kind: "archivo"; fileId: string; name?: string };
 export type RoundDto = { id: string; roundNo: number; revisionNo: number; holderId: string; holderName: string; status: string; etag: string; takenAt: string | null; closedAt: string | null; checklist: { itemNo: number; label: string; checked: boolean }[]; notes: { id: string; body: DocEnriquecido; createdAt: string; createdById: string }[]; noteDraft: DocEnriquecido | null };
-export type EntryDto = { id: string; number: string; status: EstadoEntrada | "eliminada"; canDelete?: boolean; type: TipoEntrada | null; system: Sistema | null; developer: { id: string; displayName: string }; clientName: string | null; initialTesterId: string | null; whatChanged: DocEnriquecido | null; summary: string | null; primaryRoute: string | null; routes: RouteDto[]; requiredActions: ActionDto[]; attachments: AttachmentDto[]; rounds: RoundDto[]; findings: { id: string; number: number; roundNo: number; body: DocEnriquecido; createdById: string; annulled: { reason: string; at: string } | null }[]; participants: { id: string; displayName: string; role: string }[]; log: { action: string; byId: string; at: string; reason: string | null }[]; revisions: { revisionNo: number; kind: string; correctionNote: DocEnriquecido | null; publishedAt: string }[]; clientText: { showToClients: boolean; title: string | null; body: DocEnriquecido | null; etag: string } | null; etag: string; createdAt: string; updatedAt: string; releaseMonth: string | null };
+export type EntryDto = { id: string; number: string; status: EstadoEntrada | "eliminada"; canDelete?: boolean; type: TipoEntrada | null; system: Sistema | null; systems?: Sistema[]; developer: { id: string; displayName: string }; clientName: string | null; initialTesterId: string | null; whatChanged: DocEnriquecido | null; summary: string | null; primaryRoute: string | null; routes: RouteDto[]; requiredActions: ActionDto[]; attachments: AttachmentDto[]; rounds: RoundDto[]; findings: { id: string; number: number; roundNo: number; body: DocEnriquecido; createdById: string; annulled: { reason: string; at: string } | null }[]; participants: { id: string; displayName: string; role: string }[]; log: { action: string; byId: string; at: string; reason: string | null }[]; revisions: { revisionNo: number; kind: string; correctionNote: DocEnriquecido | null; publishedAt: string }[]; clientText: { showToClients: boolean; title: string | null; body: DocEnriquecido | null; etag: string } | null; etag: string; createdAt: string; updatedAt: string; releaseMonth: string | null };
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 export type Advisors = { initialAssigneeName?: string | null; lastTesterName?: string | null };
-export type EntrySummary = Pick<EntryDto, "id" | "number" | "type" | "system" | "developer" | "summary" | "primaryRoute" | "initialTesterId" | "etag" | "createdAt" | "updatedAt" | "releaseMonth"> & Advisors & { status: EstadoEntrada; holder: { id: string; displayName: string } | null; checklistDone: number; checklistTotal: number; openFindings: number; resultAt: string | null; showToClients?: boolean };
+export type EntrySummary = Pick<EntryDto, "id" | "number" | "type" | "system" | "systems" | "canDelete" | "developer" | "summary" | "primaryRoute" | "initialTesterId" | "etag" | "createdAt" | "updatedAt" | "releaseMonth"> & Advisors & { status: EstadoEntrada; holder: { id: string; displayName: string } | null; checklistDone: number; checklistTotal: number; openFindings: number; resultAt: string | null; showToClients?: boolean };
 export type PublicItem = { publicId: string; category: string; releaseMonth: string; title: string; summary: string; whereToFind: string };
 export type PublicDetail = PublicItem & { body: DocEnriquecido };
 export type UserLookup = { id: string; displayName: string; email?: string; active?: boolean };
@@ -22,14 +23,23 @@ export type SavedReport = { id: string; generatedAt: string; generatedBy: { id: 
 type Filters = Record<string, string | number | undefined>;
 const query = (filters: Filters) => new URLSearchParams(Object.entries(filters).filter(([,v]) => v !== undefined && v !== "").map(([k,v]) => [k, String(v)])).toString();
 export function mutationOptions(etag?: string, persistent = false, idempotencyKey?: string) { return { headers: { ...(etag ? { "If-Match": etag } : {}), ...(persistent ? { "Idempotency-Key": idempotencyKey ?? crypto.randomUUID() } : {}) } }; }
-export const richLayoutVersion = (doc: DocEnriquecido | null | undefined) =>
-  doc?.content?.some(node => node.type === "imageWithText") ? { editorLayoutVersion: 1 as const } : {};
+export function richLayoutVersion(...documents: (DocEnriquecido | null | undefined)[]) {
+  const pending = documents.flatMap(doc => doc?.content ?? []);
+  let legacy = false;
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.type === "inlineImage") return { editorLayoutVersion: 2 as const };
+    if (node.type === "imageWithText") legacy = true;
+    if (node.content) pending.push(...node.content);
+  }
+  return legacy ? { editorLayoutVersion: 1 as const } : {};
+}
 export const whatsNewApi = {
   me: () => api.get<Me>("/whats-new/me"),
   list: (filters: Filters, queue = false) => api.get<Page<EntrySummary>>(`/whats-new/${queue ? "queue" : "entries"}?${query(filters)}`),
   detail: (id: string) => api.get<EntryDto & Advisors>(`/whats-new/entries/${encodeURIComponent(id)}`),
   deleteEntry: (id: string, etag: string) => api.del<void>(`/whats-new/entries/${encodeURIComponent(id)}`, mutationOptions(etag)),
-  draft: (body: ReturnType<typeof draftFromForm>, entry?: EntryDto, createKey?: string) => entry ? api.put<EntryDto>(`/whats-new/entries/${entry.id}/draft`, { ...body, ...richLayoutVersion(entry.whatChanged) }, mutationOptions(entry.etag)) : api.post<EntryDto>("/whats-new/entries", body, mutationOptions(undefined, true, createKey)),
+  draft: (body: ReturnType<typeof draftFromForm>, entry?: EntryDto, createKey?: string) => entry ? api.put<EntryDto>(`/whats-new/entries/${entry.id}/draft`, { ...body, ...richLayoutVersion(entry.whatChanged, body.whatChanged) }, mutationOptions(entry.etag)) : api.post<EntryDto>("/whats-new/entries", { ...body, ...richLayoutVersion(body.whatChanged) }, mutationOptions(undefined, true, createKey)),
   command: (id: string, action: string, etag: string, body: unknown = {}, key?: string) => api.post<EntryDto & Advisors>(`/whats-new/entries/${encodeURIComponent(id)}/${action}`, body, mutationOptions(etag, true, key)),
   progress: (roundId: string, etag: string, body: RoundProgress) => api.patch<EntryDto & Advisors>(`/whats-new/rounds/${encodeURIComponent(roundId)}/round-progress`, body, mutationOptions(etag)),
   lookup: <T = UserLookup>(kind: string, q = "") => api.get<T[]>(`/whats-new/lookups/${kind}?${query({ q })}`),
@@ -71,8 +81,15 @@ export function createDraftSaveSession() {
 
 export function draftFromForm(data: DatosFormulario, clientId?: string | null) {
   const isNew = data.tipo === "nuevo";
-  return { type: data.tipo, system: data.sistema,
-    routes: data.rutas.map(r => ({ via: r.niveles[0]?.valor === "Barra lateral" ? "barra_lateral" as const : "barra_navegacion" as const, submenus: r.niveles.slice(1, -1).map(l => l.valor.trim()), option: r.niveles.at(-1)?.valor.trim() ?? "" })),
+  const systems = sistemasEntrada(data);
+  const webOnly = systems.length === 1 && systems[0] === "sag_web";
+  const normalized = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, " ");
+  return { type: data.tipo === "rediseno" ? "mejora" : data.tipo, systems,
+    routes: data.rutas.map((r): RouteDto => {
+      const viaText = normalized(r.niveles[0]?.valor ?? "");
+      const navigation = webOnly && VIAS.includes(viaText);
+      return { via: navigation ? viaText === "Barra lateral" ? "barra_lateral" : "barra_navegacion" : "texto", ...(!navigation ? { viaText } : {}), submenus: r.niveles.slice(1, -1).map(l => normalized(l.valor)), option: normalized(r.niveles.at(-1)?.valor ?? "") };
+    }),
     whatChanged: data.queCambio, requiredActions: data.acciones.map(a => ({ actionCode: a.accionId, detail: a.texto })),
     ...(isNew && clientId !== undefined ? { clientId } : {}), initialTesterId: isNew ? data.asesorInicialId || null : null,
     attachments: isNew ? [...data.reglasNegocio.map(a => referenceDto("reglas_negocio", a)), ...data.videos.map(a => referenceDto("video", a))] : [],
@@ -86,7 +103,8 @@ function referenceFromDto(a: AttachmentDto, i: number): Adjunto {
     ? { id: a.fileId, clase: "archivo", nombre: a.name || "Archivo adjunto", url: "" }
     : { id: `${a.group}-${i}`, clase: "enlace", nombre: a.label ?? "", url: a.url };
 }
-export function formFromEntry(e: EntryDto): DatosFormulario { return { tipo: e.type, sistema: e.system, rutas: e.routes.map((r,i) => ({ id: `route-${i}`, niveles: [{ valor: r.via === "barra_lateral" ? "Barra lateral" : "Barra de navegación" }, ...r.submenus.map(valor => ({ valor })), { valor: r.option }] })), queCambio: e.whatChanged, acciones: e.requiredActions.map(a => ({ accionId: a.code, nombre: a.label, texto: a.detail })), cliente: e.clientName ?? "", asesorInicialId: e.initialTesterId ?? "", reglasNegocio: e.attachments.filter(a => a.group === "reglas_negocio").map(referenceFromDto), videos: e.attachments.filter(a => a.group === "video").map(referenceFromDto) }; }
+export function routeDtoText(r: RouteDto): string { return [r.via === "texto" ? r.viaText ?? "" : r.via === "barra_lateral" ? "Barra lateral" : "Barra de navegación", ...r.submenus, r.option].join(" › "); }
+export function formFromEntry(e: EntryDto): DatosFormulario { return { tipo: e.type === "rediseno" ? "mejora" : e.type, sistema: e.system, sistemas: sistemasEntrada(e), rutas: e.routes.map((r,i) => ({ id: `route-${i}`, niveles: [{ valor: r.via === "texto" ? r.viaText ?? "" : r.via === "barra_lateral" ? "Barra lateral" : "Barra de navegación" }, ...r.submenus.map(valor => ({ valor })), { valor: r.option }] })), queCambio: e.whatChanged, acciones: e.requiredActions.map(a => ({ accionId: a.code, nombre: a.label, texto: a.detail })), cliente: e.clientName ?? "", asesorInicialId: e.initialTesterId ?? "", reglasNegocio: e.attachments.filter(a => a.group === "reglas_negocio").map(referenceFromDto), videos: e.attachments.filter(a => a.group === "video").map(referenceFromDto) }; }
 
 /** Private rendering accepts only file IDs, never a request URL from document content. */
 // Keep the same bounds as the API rich-text image schema.
@@ -107,12 +125,12 @@ export function safeDisplayDoc(doc: DocEnriquecido | null, publicProfile = false
       const image = clean(children[0], depth + 1);
       return paragraph && image ? { type: "imageWithText", content: [image, paragraph] } : paragraph;
     }
-    if (node.type === "image" || node.type === "adjuntoArchivo") {
+    if (node.type === "image" || node.type === "inlineImage" || node.type === "adjuntoArchivo") {
       const id: unknown = node.attrs?.fileId;
       if (publicProfile || !privateMedia || typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return null;
       const short = (value: unknown) => typeof value === "string" ? value.slice(0, 200) : undefined;
       const width = validPrivateImageWidth(node.attrs?.width);
-      return node.type === "image" ? { type: "image", attrs: { fileId: id, alt: short(node.attrs?.alt), ...(width === undefined ? {} : { width }) } }
+      return node.type !== "adjuntoArchivo" ? { type: node.type, attrs: { fileId: id, alt: short(node.attrs?.alt), ...(width === undefined ? {} : { width }) } }
         : { type: "adjuntoArchivo", attrs: { fileId: id, nombre: short(node.attrs?.nombre) ?? "Archivo adjunto" } };
     }
     if (publicProfile && node.marks?.some(m => m.type === "code")) return null;

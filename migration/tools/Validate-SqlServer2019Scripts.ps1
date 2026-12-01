@@ -93,6 +93,7 @@ $expected = @(
   '083_whats_new_retention.sql',
   '084_catalog_sag_target_exact_domain.sql',
   '085_checklists.sql',
+  '086_whats_new_editor_systems.sql',
   'qa_checklists_rollback_smoke.sql'
 )
 
@@ -145,6 +146,38 @@ foreach ($runnerBatch in $runnerBatches) {
   } finally { $batchReader.Dispose() }
 }
 Write-Host 'PASS Checklists runner SQL batches and SHA-256 manifest' -ForegroundColor Green
+
+# Validate the bytes reviewed by the isolated Novedades editor runner and parse
+# both expanded SQL batches without opening a session.
+$editorName = '086_whats_new_editor_systems.sql'
+$editorPath = Join-Path $resolvedSqlDirectory $editorName
+$editorBytes = [IO.File]::ReadAllBytes($editorPath)
+$editorHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($editorBytes)).ToLowerInvariant()
+$editorManifestRows = @(Get-Content -LiteralPath (Join-Path $resolvedSqlDirectory 'MANIFEST.sha256') |
+  Where-Object { $_ -match '^\S+\s+086_whats_new_editor_systems\.sql\s*$' })
+if ($editorBytes -contains 13 -or $editorManifestRows.Count -ne 1 -or
+    $editorManifestRows[0] -cne "$editorHash  $editorName") {
+  throw 'Migration 086 requires LF and exactly one matching SHA-256 entry in MANIFEST.sha256.'
+}
+$editorBatches = @($runnerAst.FindAll({
+  param($node)
+  $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and
+  $node.StringConstantType -eq 'DoubleQuotedHereString' -and
+  ($node.Value.Contains("EXEC sys.sp_executesql N'`$editorSqlLiteral';") -or
+   $node.Value.Contains('AS whats_new_editor_ready;'))
+}, $true))
+if ($editorBatches.Count -ne 2) { throw 'Expected the Novedades editor apply and verification batches.' }
+$editorSqlLiteral = [Text.Encoding]::UTF8.GetString($editorBytes).Replace("'", "''")
+foreach ($editorBatch in $editorBatches) {
+  $batch = $editorBatch.Value.Replace('$editorName', $editorName).Replace('$editorHash', $editorHash).Replace('$editorSqlLiteral', $editorSqlLiteral)
+  $batchReader = [IO.StringReader]::new($batch)
+  try {
+    $batchErrors = $null
+    $null = $parser.Parse($batchReader, [ref]$batchErrors)
+    if ($batchErrors.Count) { throw "Invalid Novedades editor runner batch: $($batchErrors[0].Message)" }
+  } finally { $batchReader.Dispose() }
+}
+Write-Host 'PASS Novedades editor runner SQL batches and SHA-256 manifest' -ForegroundColor Green
 
 foreach ($name in $expected) {
   $path = Join-Path $resolvedSqlDirectory $name

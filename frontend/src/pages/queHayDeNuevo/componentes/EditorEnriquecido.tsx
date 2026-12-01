@@ -53,6 +53,7 @@ type Props = {
   /** Producción: no se simulan cargas; perfil alineado al contrato del servidor. */
   perfil?: "medio" | "compacto" | "cliente";
   archivosPrivados?: boolean;
+  imagenesEnLinea?: boolean;
   cargarArchivo?: CargarArchivo;
   hideAttachments?: boolean;
   hideFileAttachments?: boolean;
@@ -90,6 +91,7 @@ export function EditorEnriquecido({
   nombreBarra,
   perfil,
   archivosPrivados = false,
+  imagenesEnLinea = false,
   cargarArchivo,
   hideAttachments = false,
   hideFileAttachments = false,
@@ -104,7 +106,7 @@ export function EditorEnriquecido({
   const [pegandoImagen, setPegandoImagen] = useState(false);
   const [errorPegado, setErrorPegado] = useState("");
 
-  const extensiones = useMemo(() => extensionesEditor({ placeholder, soloLectura, perfil, archivosPrivados }), [placeholder, soloLectura, perfil, archivosPrivados]);
+  const extensiones = useMemo(() => extensionesEditor({ placeholder, soloLectura, perfil, archivosPrivados, imagenesEnLinea }), [placeholder, soloLectura, perfil, archivosPrivados, imagenesEnLinea]);
 
   const editor = useEditor({
     extensions: extensiones,
@@ -135,8 +137,12 @@ export function EditorEnriquecido({
           if (view.isDestroyed || cursorPegado.current === null) return;
           const pos = Math.min(cursorPegado.current, view.state.doc.content.size);
           // Insert at the mapped paste point without overwriting any text typed during upload.
-          const typ = view.state.schema.nodes.image;
+          const typ = view.state.schema.nodes[imagenesEnLinea ? "inlineImage" : "image"];
           if (typ) {
+            if (imagenesEnLinea && view.state.doc.resolve(pos).parent.type.spec.code) {
+              setErrorPegado("Inserta la imagen fuera del bloque de código.");
+              return;
+            }
             const node = typ.create({ fileId: file.fileId, alt: file.name.slice(0, 200) });
             const tx = view.state.tr.replaceRangeWith(pos, pos, node);
             if (tx.doc.lastChild?.type === typ) tx.insert(tx.doc.content.size, view.state.schema.nodes.paragraph.create());
@@ -198,7 +204,7 @@ export function EditorEnriquecido({
 
   return (
     <div className={`qhdn-editor qhdn-editor-${tamano}${invalido ? " qhdn-editor-invalido" : ""}`}>
-      {editor && <BarraEditor editor={editor} usuariosMencion={usuariosMencion} nombre={nombreBarra ?? ariaLabel ?? "el texto"} perfil={perfil} cargarArchivo={archivosPrivados && perfil === "medio" ? cargarArchivo : undefined} hideAttachments={hideAttachments} hideFileAttachments={hideFileAttachments} />}
+      {editor && <BarraEditor editor={editor} usuariosMencion={usuariosMencion} nombre={nombreBarra ?? ariaLabel ?? "el texto"} perfil={perfil} cargarArchivo={archivosPrivados && perfil === "medio" ? cargarArchivo : undefined} imagenesEnLinea={imagenesEnLinea} hideAttachments={hideAttachments} hideFileAttachments={hideFileAttachments} />}
       <EditorContent editor={editor} />
       {pegandoImagen && <p role="status">Guardando la imagen pegada…</p>}
       {errorPegado && <p role="alert" className="qhdn-error-campo">{errorPegado}</p>}
@@ -248,7 +254,7 @@ function BotonBarra({ indice, foco, setFoco, panelId, etiqueta, Icono, activo, c
   );
 }
 
-function BarraEditor({ editor, usuariosMencion, nombre, perfil, cargarArchivo, hideAttachments, hideFileAttachments }: { editor: Editor; usuariosMencion: UsuarioPortal[]; nombre: string; perfil?: "medio" | "compacto" | "cliente"; cargarArchivo?: CargarArchivo; hideAttachments?: boolean; hideFileAttachments?: boolean }) {
+function BarraEditor({ editor, usuariosMencion, nombre, perfil, cargarArchivo, imagenesEnLinea, hideAttachments, hideFileAttachments }: { editor: Editor; usuariosMencion: UsuarioPortal[]; nombre: string; perfil?: "medio" | "compacto" | "cliente"; cargarArchivo?: CargarArchivo; imagenesEnLinea?: boolean; hideAttachments?: boolean; hideFileAttachments?: boolean }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [indiceFoco, setIndiceFoco] = useState(0);
   const [errorArchivo, setErrorArchivo] = useState<string | null>(null);
@@ -312,10 +318,13 @@ function BarraEditor({ editor, usuariosMencion, nombre, perfil, cargarArchivo, h
       try {
         const guardado = await cargarArchivo(archivo, clase === "imagen" ? "imagen" : "documento");
         if (editor.isDestroyed) return;
-        if (clase === "imagen") editor.chain().focus().insertContent([
-          { type: "image", attrs: { fileId: guardado.fileId, alt: guardado.name.slice(0, 200) } },
-          { type: "paragraph" },
-        ]).run();
+        if (clase === "imagen") {
+          const image = { type: imagenesEnLinea ? "inlineImage" : "image", attrs: { fileId: guardado.fileId, alt: guardado.name.slice(0, 200) } };
+          if (imagenesEnLinea && editor.state.selection.$from.parent.type.spec.code) {
+            throw new Error("Inserta la imagen fuera del bloque de código.");
+          }
+          editor.chain().focus().insertContent(imagenesEnLinea ? image : [image, { type: "paragraph" }]).run();
+        }
         else editor.chain().focus().insertContent([{ type: "adjuntoArchivo", attrs: { fileId: guardado.fileId, nombre: guardado.name.slice(0, 200), tamano: guardado.bytes } }, { type: "text", text: " " }]).run();
       } catch (error) { setErrorArchivo(error instanceof Error ? error.message : "No se pudo subir el archivo."); }
       finally { cargaEnCurso.current = false; setSubiendoPrivado(false); }

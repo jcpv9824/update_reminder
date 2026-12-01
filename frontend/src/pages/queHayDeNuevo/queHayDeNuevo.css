@@ -39,7 +39,6 @@
 .qhdn-formulario-desarrollador .qhdn-chip:focus-within { outline: 2px solid var(--color-secondary); outline-offset: 2px; }
 .qhdn-formulario-desarrollador .qhdn-autor small { display: block; color: var(--color-text-muted); margin-top: 3px; }
 .qhdn-formulario-desarrollador .qhdn-constructor-rutas > .qhdn-boton-enlace { padding: 4px 8px; border: 1px solid var(--color-secondary); border-radius: 6px; }
-.qhdn-formulario-desarrollador .qhdn-ruta { --qhdn-ancho-nivel: 150px; }
 .qhdn-accion-desarrollador { border-bottom: 1px solid color-mix(in srgb, var(--color-border) 65%, var(--color-card)); padding: 4px 0 8px; }
 .qhdn-accion-desarrollador:last-child { border-bottom: 0; }
 .qhdn-accion-desarrollador > .qhdn-editor { margin: 4px 0 2px; }
@@ -221,8 +220,7 @@
 }
 .qhdn-ruta legend { font-weight: 600; font-size: 13px; padding: 0 4px; color: var(--color-primary); }
 .qhdn-ruta-niveles { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-start; }
-.qhdn-nivel { position: relative; width: min(var(--qhdn-ancho-nivel, 170px), 100%); min-width: 0; }
-.qhdn-nivel:first-child { --qhdn-ancho-nivel: 200px; }
+.qhdn-nivel { position: relative; flex: 1 1 185px; min-width: 0; }
 .qhdn-nivel > div { min-width: 0; }
 .qhdn-nivel input, .qhdn-nivel select { width: 100%; min-width: 0; }
 .qhdn-nivel label { font-size: 12px; color: var(--color-text-muted); }
@@ -300,6 +298,9 @@
 .qhdn-imagen-privada { max-width: 100%; margin: 6px 0; }
 .qhdn-imagen-marco { position: relative; width: fit-content; max-width: 100%; }
 .qhdn-imagen-marco > img { margin: 0; }
+.qhdn-imagen-en-linea, .qhdn-imagen-en-linea .qhdn-imagen-marco { display: inline-block; vertical-align: middle; max-width: 100%; }
+.qhdn-imagen-en-linea.qhdn-imagen-privada { margin: 0 .15em; }
+.qhdn-imagen-en-linea .qhdn-imagen-marco > img { display: block; max-width: 100%; height: auto; }
 .qhdn-imagen-privada-con-accion { display: flex; align-items: flex-start; gap: 8px; }
 .qhdn-imagen-privada-con-accion > .qhdn-imagen-marco { min-width: 0; }
 .qhdn-imagen-escribir-al-lado { flex: none; color: var(--color-primary); }
@@ -466,7 +467,13 @@
 }
 @media (max-width: 720px) {
   .modal.qhdn-dialogo { min-width: 0; width: calc(100vw - 32px); }
-  .qhdn-nivel { width: 100%; }
+  /* Let the page pan past the fixed-width portal menu, rather than squeezing this form. */
+  .contenido-principal:has(.qhdn-formulario-desarrollador) {
+    min-inline-size: min(100vw, 400px);
+    padding-inline: 12px;
+  }
+  .qhdn-ruta-niveles { flex-direction: column; }
+  .qhdn-nivel { flex: none; width: 100%; }
   .qhdn-separador-ruta { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

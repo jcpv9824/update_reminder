@@ -46,7 +46,8 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_OBJECT_KEYS = new Set(["type", "attrs", "marks", "text", "content"]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const BLOCKS = new Set(["paragraph", "heading", "bulletList", "orderedList", "blockquote", "codeBlock", "horizontalRule", "image", "imageWithText"]);
-const INLINES = new Set(["text", "hardBreak", "mencion", "adjuntoArchivo"]);
+const INLINES = new Set(["text", "hardBreak", "mencion", "adjuntoArchivo", "inlineImage"]);
+const isImage = (type: string) => type === "image" || type === "inlineImage";
 
 type AttrRule = (value: unknown) => boolean;
 const isNullish = (value: unknown) => value === null || value === undefined;
@@ -79,6 +80,12 @@ const NODE_RULES: Record<string, { profiles: RichProfile[]; attrs: Record<string
       width: optionalInt(16, 2000),
       height: optionalInt(16, 2000),
     },
+    required: ["fileId"],
+  },
+  inlineImage: {
+    profiles: ["medio"],
+    attrs: { fileId: (v) => typeof v === "string" && GUID.test(v), src: () => true,
+      alt: optionalString(200), title: optionalString(200), width: optionalInt(16, 2000), height: optionalInt(16, 2000) },
     required: ["fileId"],
   },
   adjuntoArchivo: {
@@ -231,14 +238,14 @@ export function validateRichDoc(input: unknown, profile: RichProfile, maxJsonCha
       cleanAttrs[key] = value;
     }
 
-    if (type === "image" || type === "adjuntoArchivo") {
+    if (isImage(type) || type === "adjuntoArchivo") {
       const fileId = String(attrs.fileId).toLowerCase();
-      const pointer = type === "image" ? attrs.src : attrs.href;
+      const pointer = isImage(type) ? attrs.src : attrs.href;
       if (!isNullish(pointer) && pointer !== "" && pointer !== `/api/whats-new/files/${fileId}`) {
         throw invalid(`${path}.attrs`, "origen_externo");
       }
       cleanAttrs.fileId = fileId;
-      if (type === "image") imageFileIds.push(fileId); else attachmentFileIds.push(fileId);
+      if (isImage(type)) imageFileIds.push(fileId); else attachmentFileIds.push(fileId);
       if (imageFileIds.length > RICH_LIMITS.images) throw invalid(path, "demasiadas_imagenes");
       if (attachmentFileIds.length > RICH_LIMITS.attachments) throw invalid(path, "demasiados_adjuntos");
     }
@@ -295,7 +302,7 @@ export function validateRichDoc(input: unknown, profile: RichProfile, maxJsonCha
     }
 
     // Contenido
-    const leaf = type === "text" || type === "hardBreak" || type === "horizontalRule" || type === "image"
+    const leaf = type === "text" || type === "hardBreak" || type === "horizontalRule" || isImage(type)
       || type === "adjuntoArchivo" || type === "mencion";
     if (node.content !== undefined) {
       if (leaf || !Array.isArray(node.content)) throw invalid(`${path}.content`, "contenido");
@@ -365,6 +372,7 @@ export function extractPlainText(doc: RichDoc, options: { forReport?: boolean } 
       case "mencion":
         parts.push(`@${String(node.attrs?.etiqueta ?? "")}`);
         continue;
+      case "inlineImage":
       case "image":
         parts.push(node.attrs?.alt ? `[Imagen: ${String(node.attrs.alt)}]` : "[Imagen]");
         continue;
@@ -430,7 +438,7 @@ export function toClientProfile(doc: RichDoc): RichDoc {
     if (!node.content) continue;
     const next: RichNode[] = [];
     for (const child of node.content) {
-      if (child.type === "mencion" || child.type === "adjuntoArchivo" || child.type === "image" || child.type === "imageWithText") continue;
+      if (child.type === "mencion" || child.type === "adjuntoArchivo" || isImage(child.type) || child.type === "imageWithText") continue;
       if (child.type === "codeBlock") {
         continue;
       }
@@ -452,7 +460,7 @@ export function replaceFileIds(doc: RichDoc, mapping: Map<string, string>): Rich
   const stack: RichNode[] = [copy as RichNode];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if ((node.type === "image" || node.type === "adjuntoArchivo") && node.attrs?.fileId) {
+    if ((isImage(node.type) || node.type === "adjuntoArchivo") && node.attrs?.fileId) {
       const replacement = mapping.get(String(node.attrs.fileId));
       if (replacement) node.attrs = { ...node.attrs, fileId: replacement };
     }
@@ -467,7 +475,7 @@ export function withImageSources(doc: RichDoc, srcFor: (fileId: string) => strin
   const stack: RichNode[] = [copy as RichNode];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if (node.type === "image" && node.attrs?.fileId) node.attrs = { ...node.attrs, src: srcFor(String(node.attrs.fileId)) };
+    if (isImage(node.type) && node.attrs?.fileId) node.attrs = { ...node.attrs, src: srcFor(String(node.attrs.fileId)) };
     for (const child of node.content ?? []) stack.push(child);
   }
   return copy;

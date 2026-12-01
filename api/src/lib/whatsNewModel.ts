@@ -7,15 +7,24 @@ export type EntryStatus = (typeof ENTRY_STATUSES)[number];
 export const ENTRY_TYPES = ["nuevo", "mejora", "regla_negocio", "sp_critico", "rediseno"] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number];
 
-export const SYSTEM_CODES = ["sag_web", "sag_clasico"] as const;
+export const SYSTEM_CODES = ["sag_web", "sag_clasico", "sag_admin"] as const;
 export type SystemCode = (typeof SYSTEM_CODES)[number];
 
+/** Canonical set order also determines the legacy scalar compatibility mirror. */
+export function canonicalSystems(systems: readonly SystemCode[]): SystemCode[] {
+  return SYSTEM_CODES.filter(system => systems.includes(system));
+}
+export function entrySystems(entry: { systems?: readonly SystemCode[]; system: SystemCode | null }): SystemCode[] {
+  return canonicalSystems(entry.systems ?? (entry.system ? [entry.system] : []));
+}
+
 /** Nivel 1 de la ruta: selector fijo. Lo demás se escribe a mano. */
-export const VIA_CODES = ["barra_navegacion", "barra_lateral"] as const;
+export const VIA_CODES = ["barra_navegacion", "barra_lateral", "texto"] as const;
 export type ViaCode = (typeof VIA_CODES)[number];
 export const VIA_LABELS: Record<ViaCode, string> = {
   barra_navegacion: "Barra de navegación",
   barra_lateral: "Barra lateral",
+  texto: "Texto",
 };
 
 export const AREA_CODES = ["soporte", "desarrollo", "ventas", "administrativa"] as const;
@@ -101,13 +110,13 @@ export const STATUS_LABELS: Record<EntryStatus, string> = {
 
 export const TYPE_LABELS: Record<EntryType, string> = {
   nuevo: "Nuevo",
-  mejora: "Mejora o cambio de funcionalidad",
+  mejora: "Mejora o rediseño",
   regla_negocio: "Regla de negocio",
   sp_critico: "SP crítico",
-  rediseno: "Rediseño o refactorización",
+  rediseno: "Mejora o rediseño",
 };
 
-export const SYSTEM_LABELS: Record<SystemCode, string> = { sag_web: "SAG Web", sag_clasico: "SAG Clásico" };
+export const SYSTEM_LABELS: Record<SystemCode, string> = { sag_web: "SAG Web", sag_clasico: "SAG Clásico", sag_admin: "SAG Admin" };
 
 export function formatEntryNumber(value: number): string {
   return `QHN-${String(value).padStart(6, "0")}`;

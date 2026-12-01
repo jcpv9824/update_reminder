@@ -1,6 +1,6 @@
 import sql from "mssql";
 import { getSqlPool } from "./sql";
-import { WhatsNewError, formatEntryNumber, type AreaCode } from "./whatsNewModel";
+import { WhatsNewError, formatEntryNumber, canonicalSystems, type SystemCode, type AreaCode } from "./whatsNewModel";
 import type { EntryState, CommandContext, FileState } from "./whatsNewCommands";
 import type { WhatsNewActor } from "./whatsNewAccess";
 
@@ -23,6 +23,16 @@ export function requireEtag(expected: string | null, actual: string): void {
 }
 const parse = (value: string | null) => value === null ? null : JSON.parse(value);
 const iso = (value: Date | null) => value?.toISOString() ?? null;
+
+/** Correlated scalar projection keeps pages/counts at one row per entry and
+ * batch aggregate reads at thirteen requests. An absent bridge alone permits
+ * the pre-migration scalar fallback; a populated bridge is authoritative. */
+export const systemsProjectionSql = `(SELECT s.system_code FROM whats_new.entry_systems s WHERE s.entry_key=e.entry_key
+  ORDER BY CASE s.system_code WHEN 'sag_web' THEN 1 WHEN 'sag_clasico' THEN 2 ELSE 3 END FOR JSON PATH)`;
+export function systemsFromRow(row: { systems_json?: string | null; system_code: SystemCode | null }): SystemCode[] {
+  const stored = row.systems_json ? JSON.parse(row.systems_json) as { system_code: SystemCode }[] : [];
+  return canonicalSystems(stored.length ? stored.map(s => s.system_code) : row.system_code ? [row.system_code] : []);
+}
 
 /** Positive DTO projection: SQL entry_key remains available only for grouping. */
 export function participantDto(row: { id: string; displayName: string; role: string }) {
@@ -81,18 +91,18 @@ export async function readWhatsNewMediaStates(db: Db, key: number, actorId: stri
 }
 
 export async function readEntry(db: Db, id: string, lock = false, load: typeof query = query) {
-  const [row] = await load(db, `SELECT e.*,d.source_id developer_id,d.display_name developer_name,t.source_id initial_tester_id,t.display_name initial_assignee_name
+  const [row] = await load(db, `SELECT e.*,${systemsProjectionSql} systems_json,d.source_id developer_id,d.display_name developer_name,t.source_id initial_tester_id,t.display_name initial_assignee_name
     FROM whats_new.entries e ${lock ? "WITH (UPDLOCK,HOLDLOCK)" : ""}
     JOIN security.users d ON d.user_key=e.developer_user_key
     LEFT JOIN security.users t ON t.user_key=e.initial_tester_user_key WHERE e.source_id=@id;`, { id });
   if (!row) return null;
   const p = { key: Number(row.entry_key) };
-  const levels = await load(db, `SELECT r.entry_key,r.route_no,r.via_code,l.level_no,l.level_kind,l.label FROM whats_new.entry_routes r
+  const levels = await load(db, `SELECT r.entry_key,r.route_no,r.via_code,r.via_text,l.level_no,l.level_kind,l.label FROM whats_new.entry_routes r
     JOIN whats_new.entry_route_levels l ON l.entry_route_key=r.entry_route_key WHERE r.entry_key=@key ORDER BY r.route_no,l.level_no;`, p);
   const routes: EntryState["routes"] = [];
   for (const l of levels) {
     const index = Number(l.route_no) - 1;
-    routes[index] ??= { via: l.via_code, submenus: [], option: "" };
+    routes[index] ??= { via: l.via_code, ...(l.via_code === "texto" ? { viaText: l.via_text } : {}), submenus: [], option: "" };
     if (l.level_kind === "submenu") routes[index].submenus.push(l.label);
     if (l.level_kind === "opcion") routes[index].option = l.label;
   }
@@ -133,7 +143,8 @@ export async function readEntry(db: Db, id: string, lock = false, load: typeof q
   const open = roundDtos.find((r) => r.status === "tomada");
   const lastTester = roundDtos.filter((r) => r.status === "probada" || r.status === "fallida").at(-1);
   const last = logs.at(-1);
-  const state: EntryState = { key: p.key, id: row.source_id, number: Number(row.entry_number), status: row.status, type: row.entry_type, system: row.system_code,
+  const systems = systemsFromRow({ systems_json: row.systems_json, system_code: row.system_code });
+  const state: EntryState = { key: p.key, id: row.source_id, number: Number(row.entry_number), status: row.status, type: row.entry_type, system: systems[0] ?? null, systems,
     whatChanged: parse(row.what_changed_json), clientName: row.client_name_text, initialTesterId: row.initial_tester_id ?? null, developerId: row.developer_id,
     currentRevisionNo: Number(row.current_revision_no), currentRoundNo: Number(row.current_round_no), lastFindingNo: Number(row.last_finding_no),
     openFindingsCount: Number(row.open_findings_count), etag: etag(row.row_version), routes, actions, attachments,
@@ -141,7 +152,7 @@ export async function readEntry(db: Db, id: string, lock = false, load: typeof q
     openRound: open ? { id: open.id, roundNo: open.roundNo, revisionNo: open.revisionNo, holderId: open.holderId, checklist: open.checklist } : null,
     findings: findingDtos.map((f) => ({ ...f, annulled: f.annulled !== null })), clientText: ct ? { show: !!ct.show_to_clients, title: ct.title, body: parse(ct.body_json) } : null,
     lastLog: last ? { action: last.action, byId: last.by_id, at: last.occurred_at } : null };
-  const detail = { id: state.id, number: formatEntryNumber(state.number), status: state.status, type: state.type, system: state.system,
+  const detail = { id: state.id, number: formatEntryNumber(state.number), status: state.status, type: state.type, system: state.system, systems,
     developer: { id: state.developerId, displayName: row.developer_name }, clientName: state.clientName, initialTesterId: state.initialTesterId,
     initialAssigneeName: (row.initial_assignee_name ?? null) as string | null, lastTesterName: lastTester?.holderName ?? null,
     whatChanged: state.whatChanged, summary: row.what_changed_summary, primaryRoute: row.primary_route_text, routes, requiredActions: actions, attachments,

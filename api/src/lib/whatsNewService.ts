@@ -4,8 +4,8 @@ import { getSqlPool } from "./sql";
 import { runSqlTransaction } from "./sqlTransaction";
 import { writeSqlAuditLog } from "./auditSqlWriter";
 import { access, assertCanSeeEntry, canDeleteEntry, requireDeveloper, requirePermission, requireView, viewsFor, type WhatsNewActor } from "./whatsNewAccess";
-import { AREA_CODES, ENTRY_TYPES, SYSTEM_CODES, WhatsNewError, bogotaDayStartUtc, bogotaMonth, bogotaMonthStartUtc, formatEntryNumber, normalizeForCompare } from "./whatsNewModel";
-import { query, readEntry, readEntries, requireEtag, etag, effectiveAreaSql, supportAreaPredicateSql, type Db, type Params, type EntryDetail } from "./whatsNewSqlRepository";
+import { AREA_CODES, ENTRY_TYPES, SYSTEM_CODES, TYPE_LABELS, SYSTEM_LABELS, entrySystems, WhatsNewError, bogotaDayStartUtc, bogotaMonth, bogotaMonthStartUtc, formatEntryNumber, normalizeForCompare } from "./whatsNewModel";
+import { query, readEntry, readEntries, requireEtag, etag, effectiveAreaSql, supportAreaPredicateSql, systemsProjectionSql, systemsFromRow, type Db, type Params, type EntryDetail } from "./whatsNewSqlRepository";
 import { extractPlainText, toClientProfile, validateRichDoc, RICH_LIMITS } from "./whatsNewRichText";
 import { canReadWhatsNewErpClients, lookupWhatsNewErpClients } from "./whatsNewErpClients";
 import { whatsNewMediaAvailable } from "./whatsNewMedia";
@@ -39,8 +39,15 @@ export async function listEntries(actor: WhatsNewActor, input: unknown, queue = 
     if (tab === "probadas") where.push(f.result === "fallidas" ? "e.status='fallida'" : f.result === "sin_errores" ? "e.status IN ('probado','archivada')" : "e.status IN ('probado','archivada','fallida')");
     else { where.push("e.status=@status"); p.status = tab; }
   } else if (f.status) { where.push("e.status=@status"); p.status = f.status; }
-  if (f.type) { where.push("e.entry_type=@type"); p.type = f.type; }
-  if (f.system) { where.push("e.system_code=@system"); p.system = f.system; }
+  if (f.type) {
+    where.push(f.type === "mejora" || f.type === "rediseno" ? "e.entry_type IN ('mejora','rediseno')" : "e.entry_type=@type");
+    p.type = f.type;
+  }
+  if (f.system) {
+    where.push(`(EXISTS(SELECT 1 FROM whats_new.entry_systems systems_filter WHERE systems_filter.entry_key=e.entry_key AND systems_filter.system_code=@system)
+      OR (NOT EXISTS(SELECT 1 FROM whats_new.entry_systems legacy_systems WHERE legacy_systems.entry_key=e.entry_key) AND e.system_code=@system))`);
+    p.system = f.system;
+  }
   if (f.q) { where.push("(e.primary_route_text LIKE @search ESCAPE '~' OR e.what_changed_text LIKE @search ESCAPE '~')"); p.search = `%${f.q.replace(/[~%_\[]/g, "~$&")}%`; }
   if (f.assignedToMe === "true") where.push("t.source_id=@actor");
   if (f.testingByMe === "true") where.push(`EXISTS (SELECT 1 FROM whats_new.test_rounds r
@@ -60,7 +67,7 @@ export async function listEntries(actor: WhatsNewActor, input: unknown, queue = 
   const source = db ?? await getSqlPool();
   const [count] = await query(source, `SELECT COUNT_BIG(*) total${queue ? "" : ", COUNT_BIG(CASE WHEN e.status='borrador' THEN 1 END) borradores, COUNT_BIG(CASE WHEN e.status<>'borrador' THEN 1 END) publicadas"} ${from};`, p);
   const tabWhere = queue || tab === "todas" ? "" : tab === "borradores" ? " AND e.status='borrador'" : " AND e.status<>'borrador'";
-  const rows = await query(source, `SELECT e.source_id,e.entry_number,e.status,e.entry_type,e.system_code,e.what_changed_summary,e.primary_route_text,
+  const rows = await query(source, `SELECT e.source_id,e.entry_number,e.status,e.entry_type,e.system_code,${systemsProjectionSql} systems_json,e.what_changed_summary,e.primary_route_text,
     e.open_findings_count,e.row_version,e.created_at,e.updated_at,e.result_at,e.release_month,d.source_id developer_id,d.display_name developer_name,t.source_id tester_id,t.display_name initial_assignee_name,
     CAST(CASE WHEN e.status='probado' AND e.entry_type<>'sp_critico' AND client_text.show_to_clients=1 THEN 1 ELSE 0 END AS bit) show_to_clients,
     (SELECT TOP(1) u.display_name FROM whats_new.test_rounds r JOIN security.users u ON u.user_key=r.holder_user_key
@@ -71,7 +78,8 @@ export async function listEntries(actor: WhatsNewActor, input: unknown, queue = 
     (SELECT COUNT(*) FROM whats_new.round_checklist_items c JOIN whats_new.test_rounds r ON r.round_key=c.round_key WHERE r.entry_key=e.entry_key AND r.status='tomada') checklist_total
     ${from}${tabWhere} ORDER BY ${queue && tab === "sin_probar" ? "e.last_published_at ASC" : "e.updated_at DESC"},e.entry_key OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY;`, p);
   const items = rows.map((row) => ({ id: row.source_id as string, number: formatEntryNumber(Number(row.entry_number)), status: row.status as EntryDetail["status"],
-    type: row.entry_type as EntryDetail["type"], system: row.system_code as EntryDetail["system"], developer: { id: row.developer_id as string, displayName: row.developer_name as string },
+    type: row.entry_type as EntryDetail["type"], system: systemsFromRow({ systems_json: row.systems_json, system_code: row.system_code })[0] ?? null,
+    systems: systemsFromRow({ systems_json: row.systems_json, system_code: row.system_code }), developer: { id: row.developer_id as string, displayName: row.developer_name as string },
     summary: row.what_changed_summary as string | null, primaryRoute: row.primary_route_text as string | null, initialTesterId: row.tester_id as string | null,
     initialAssigneeName: (row.initial_assignee_name ?? null) as string | null, lastTesterName: (row.last_tester_name ?? null) as string | null,
     showToClients: row.show_to_clients === true,
@@ -233,7 +241,7 @@ export const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"
 export function renderReport(entries: EntryDetail[]) {
   const text = (doc: Parameters<typeof extractPlainText>[0] | null) => escapeHtml(doc ? extractPlainText(doc, { forReport: true }) : "");
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte Qué hay de nuevo</title></head><body><h1>Reporte Qué hay de nuevo</h1>${entries.map((e) => `<article><h2>${escapeHtml(e.number)} · ${escapeHtml(e.primaryRoute)}</h2>
-    <p>${escapeHtml(e.status)} · ${escapeHtml(e.type)} · ${escapeHtml(e.system)}</p><p>Desarrollador: ${escapeHtml(e.developer.displayName)}</p>
+    <p>${escapeHtml(e.status)} · ${escapeHtml(e.type ? TYPE_LABELS[e.type] : "")} · ${escapeHtml(entrySystems(e).map(system => SYSTEM_LABELS[system]).join(", "))}</p><p>Desarrollador: ${escapeHtml(e.developer.displayName)}</p>
     <p>Asesores: ${e.participants.filter((p) => p.role === "asesor").map((p) => escapeHtml(p.displayName)).join(", ")}</p>
     <p>Creada: ${escapeHtml(e.createdAt)} · Resultado: ${escapeHtml(e.resultAt)}</p><h3>Qué cambió</h3><pre>${text(e.whatChanged)}</pre>
     <h3>Acciones requeridas</h3>${e.requiredActions.map((a) => `<p>${escapeHtml(a.label)}</p><pre>${text(a.detail)}</pre>`).join("")}
