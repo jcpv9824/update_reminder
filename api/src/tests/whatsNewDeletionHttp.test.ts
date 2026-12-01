@@ -4,7 +4,7 @@ import type { HttpFunctionOptions } from "@azure/functions";
 import { WhatsNewError } from "../lib/whatsNewModel";
 
 const mocks = vi.hoisted(() => ({ authenticate: vi.fn(), profile: vi.fn(), pool: vi.fn(), limit: vi.fn(),
-  roleDefinitions: vi.fn(), areas: vi.fn(), readReport: vi.fn() }));
+  roleDefinitions: vi.fn(), areas: vi.fn(), readReport: vi.fn(), listReports: vi.fn() }));
 vi.mock("@azure/functions", async (original) => ({
   ...await original<typeof import("@azure/functions")>(),
   app: { http: vi.fn() },
@@ -33,6 +33,7 @@ vi.mock("../lib/whatsNewSqlRepository", async (original) => ({
 vi.mock("../lib/whatsNewSavedReports", async (original) => ({
   ...await original<typeof import("../lib/whatsNewSavedReports")>(),
   readSavedReport: mocks.readReport,
+  listSavedReports: mocks.listReports,
 }));
 import "../functions/whatsNew";
 
@@ -41,8 +42,8 @@ const routes = [
   ["DELETE", "whats-new/entries/{id}"],
   ["GET", "whats-new/reports/saved"],
   ["POST", "whats-new/reports/saved"],
-  ["GET", "whats-new/reports/{id}"],
-  ["DELETE", "whats-new/reports/{id}"],
+  ["GET", "whats-new/reports/{id:guid}"],
+  ["DELETE", "whats-new/reports/{id:guid}"],
 ] as const;
 
 function lookup(method: typeof routes[number][0], pattern: string): HttpFunctionOptions {
@@ -63,12 +64,13 @@ describe("Novedades · autenticación de operaciones privadas", () => {
     mocks.roleDefinitions.mockReset();
     mocks.areas.mockReset();
     mocks.readReport.mockReset();
+    mocks.listReports.mockReset();
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
   it.each(routes)("%s %s never reaches rate limit or SQL without authentication", async (method, pattern) => {
     const route = lookup(method, pattern);
-    const path = pattern.replace("{id}", id);
+    const path = pattern.replace(/\{id(?::guid)?\}/, id);
     const req = new HttpRequest({ method, url: `https://qa.invalid/api/${path}`, params: { id } });
     const result = await route.handler(req, new InvocationContext());
     expect(result.status).toBe(401);
@@ -81,6 +83,7 @@ describe("Novedades · autenticación de operaciones privadas", () => {
     expect(mocks.limit).not.toHaveBeenCalled();
     expect(mocks.pool).not.toHaveBeenCalled();
     expect(mocks.readReport).not.toHaveBeenCalled();
+    expect(mocks.listReports).not.toHaveBeenCalled();
   });
 
   it("keeps the kill switch before authentication on deletion", async () => {
@@ -102,7 +105,7 @@ describe("Novedades · autenticación de operaciones privadas", () => {
     mocks.areas.mockResolvedValue([]);
     mocks.limit.mockResolvedValue(null);
     mocks.readReport.mockResolvedValue(html);
-    const route = lookup("GET", "whats-new/reports/{id}");
+    const route = lookup("GET", "whats-new/reports/{id:guid}");
     const req = new HttpRequest({ method: "GET", url: `https://qa.invalid/api/whats-new/reports/${id}`, params: { id } });
     const response = await route.handler(req, new InvocationContext());
     expect(response.status).toBe(200);
@@ -115,5 +118,26 @@ describe("Novedades · autenticación de operaciones privadas", () => {
       "X-Content-Type-Options": "nosniff",
     });
     expect(mocks.readReport).toHaveBeenCalledWith(expect.objectContaining({ id: user.id, superAdmin: true }), id);
+  });
+
+  it("keeps the empty saved collection on its own route and a missing report on the GUID route", async () => {
+    const user = { id: "qa-super", email: "super@example.invalid", displayName: "QA", roles: ["super_admin"] };
+    mocks.authenticate.mockResolvedValue(user);
+    mocks.profile.mockResolvedValue(user);
+    mocks.roleDefinitions.mockResolvedValue([]);
+    mocks.areas.mockResolvedValue([]);
+    mocks.limit.mockResolvedValue(null);
+    mocks.listReports.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+    const collection = lookup("GET", "whats-new/reports/saved");
+    const collectionReq = new HttpRequest({ method: "GET", url: "https://qa.invalid/api/whats-new/reports/saved?page=1&pageSize=20" });
+    const empty = await collection.handler(collectionReq, new InvocationContext());
+    expect(empty.status).toBe(200);
+    expect(empty.jsonBody).toEqual({ items: [], total: 0, page: 1, pageSize: 20 });
+    expect(mocks.readReport).not.toHaveBeenCalled();
+
+    mocks.readReport.mockRejectedValue(new WhatsNewError(404, "no_encontrado", "No encontrado."));
+    const detail = lookup("GET", "whats-new/reports/{id:guid}");
+    const detailReq = new HttpRequest({ method: "GET", url: `https://qa.invalid/api/whats-new/reports/${id}`, params: { id } });
+    expect((await detail.handler(detailReq, new InvocationContext())).status).toBe(404);
   });
 });

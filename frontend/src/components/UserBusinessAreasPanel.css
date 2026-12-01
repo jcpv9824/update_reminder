@@ -1,0 +1,19 @@
+.user-business-areas {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.user-business-areas label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 400;
+}
+
+.user-business-areas input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+}

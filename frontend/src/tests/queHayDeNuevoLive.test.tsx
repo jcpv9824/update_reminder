@@ -209,14 +209,18 @@ describe("Qué hay de nuevo · API real", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
   it("en detalle publicado conserva hallazgos e historial y ofrece corrección sin controles de prueba", async () => {
-    const detail = { id: "sent", number: "QN-2", status: "fallida", type: "mejora", system: "sag_web", developer: { id: "s", displayName: "Desarrollo" }, clientName: null, createdAt: "2026-11-17T10:00:00Z", whatChanged: null, routes: [], requiredActions: [], attachments: [], rounds: [], findings: [{ id: "f1", number: 1, roundNo: 1, body: null }], participants: [], log: [], etag: '"v1"' };
+    const detail = { id: "sent", number: "QN-2", status: "fallida", type: "mejora", system: "sag_web", developer: { id: "s", displayName: "Desarrollo" }, clientName: null, createdAt: "2026-11-17T10:00:00Z", whatChanged: null, routes: [], requiredActions: [], attachments: [], rounds: [], findings: [{ id: "f1", number: 1, roundNo: 1, body: null }], participants: [], log: [], etag: '"v1"', canDelete: true };
     get.mockImplementation(async path => path === "/whats-new/me" ? author : detail);
     mount(<LiveWhatsNewPage />, "/actualizaciones/que-hay-de-nuevo/sent", "/actualizaciones/que-hay-de-nuevo/*");
     expect(await screen.findByRole("heading", { name: "Detalle de la entrada" })).toBeVisible();
     expect(screen.getByText("Solo lectura.")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Hallazgos 1" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Historial y rondas de prueba" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Corregir y volver a publicar" })).toHaveAttribute("href", "/actualizaciones/que-hay-de-nuevo/sent/corregir");
+    const correct = screen.getByRole("link", { name: "Corregir y volver a publicar" });
+    expect(correct).toHaveAttribute("href", "/actualizaciones/que-hay-de-nuevo/sent/corregir?vista=desarrollador");
+    expect(correct.querySelector(".lucide-pencil")).toBeInTheDocument();
+    expect(correct).not.toHaveClass("peligro");
+    expect(screen.getByRole("button", { name: "Eliminar entrada" }).querySelector(".lucide-trash-2")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Marcar probado" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Mostrar esta novedad a los clientes" })).toBeNull();
   });
@@ -281,10 +285,17 @@ describe("Qué hay de nuevo · API real", () => {
     fireEvent.click(screen.getByRole("tab", { name: "En pruebas" }));
     fireEvent.click(screen.getByLabelText("Probando yo"));
     const selected = await screen.findByRole("link", { name: "Ver detalle de QHN-TEST" });
+    const table = screen.getByRole("table", { name: "Entradas de la bandeja" });
+    const pagination = screen.getByRole("navigation", { name: "Paginación" });
+    expect(within(pagination).getByRole("button", { name: "Siguiente" })).toBeVisible();
+    expect(new URL((selected as HTMLAnchorElement).href).searchParams.get("vista")).toBe("asesor");
     await waitFor(() => expect(get.mock.calls.some(([p]) => p.includes("createdMonth=2025-11") && p.includes("testingByMe=true"))).toBe(true));
     expect(get.mock.calls.some(([p]) => p.includes("assignedToMe=true"))).toBe(true);
     fireEvent.click(selected);
     expect(await screen.findByRole("heading", { name: "QHN-TEST" })).toBeVisible();
+    expect(screen.getByRole("table", { name: "Entradas de la bandeja" })).toBe(table);
+    expect(screen.getByRole("navigation", { name: "Paginación" })).toBe(pagination);
+    expect(selected).toHaveAttribute("aria-current", "location");
     expect(screen.getByLabelText("Mes de creación")).toHaveValue("2025-11");
     expect(screen.getByLabelText("Probando yo")).toBeChecked();
     expect(screen.getAllByText("Asesora inicial").length).toBeGreaterThan(0);
@@ -298,6 +309,56 @@ describe("Qué hay de nuevo · API real", () => {
     await waitFor(() => expect(get.mock.calls.filter(([p]) => p.includes("testingByMe=true"))).toHaveLength(2));
     expect(screen.getByRole("checkbox", { name: "Prueba funcional" })).toBeChecked();
     cancel.mockRestore();
+  });
+  it.each(["&vista=asesor", ""])("restaura el detalle del asesor al abrir un enlace guardado (%s) y al volver de reportes", async vista => {
+    const dual = { ...author, areas: ["desarrollo", "soporte"], permissions: [...author.permissions, "updates.whats_new.test"], views: ["desarrollador", "asesor"], canUseSavedReports: true };
+    const base = "/actualizaciones/que-hay-de-nuevo";
+    const empty = { items: [], total: 0, page: 1, pageSize: 20 };
+    get.mockImplementation(async path => path === "/whats-new/me" ? dual : path === "/whats-new/entries/test-entry" ? advisorEntry :
+      path.includes("/queue?") ? { ...empty, items: [advisorEntry], total: 1 } : empty);
+    mount(<LiveWhatsNewPage />, `${base}?tab=en_pruebas&createdMonth=2026-10&entry=test-entry${vista}`, `${base}/*`);
+    expect(await screen.findByRole("heading", { name: "QHN-TEST" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Asesor" })).toHaveAttribute("aria-pressed", "true");
+    const reports = screen.getByRole("link", { name: "Reportes guardados" }) as HTMLAnchorElement;
+    const search = new URL(reports.href).searchParams;
+    expect(search.get("vista")).toBe("asesor");
+    expect(search.get("entry")).toBe("test-entry");
+    fireEvent.click(reports);
+    expect(await screen.findByRole("heading", { name: "Reportes guardados" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Asesor" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("link", { name: /Volver a Qué hay de nuevo/ }));
+    expect(await screen.findByRole("heading", { name: "QHN-TEST" })).toBeVisible();
+    expect(screen.getByLabelText("Mes de creación")).toHaveValue("2026-10");
+  });
+  it("una corrección abierta desde un enlace anterior conserva el retorno a Asesor", async () => {
+    const dual = { ...author, areas: ["desarrollo", "soporte"], permissions: [...author.permissions, "updates.whats_new.test"] };
+    const entry = { ...advisorEntry, status: "fallida", developer: author.user, rounds: [] };
+    const base = "/actualizaciones/que-hay-de-nuevo";
+    get.mockImplementation(async path => path === "/whats-new/me" ? dual : path === "/whats-new/entries/test-entry" ? entry :
+      { items: [entry], total: 1, page: 1, pageSize: 20 });
+    mount(<LiveWhatsNewPage />, `${base}?tab=fallidas&entry=test-entry`, `${base}/*`);
+    const correct = await screen.findByRole("link", { name: "Corregir y volver a publicar" }) as HTMLAnchorElement;
+    expect(new URL(correct.href).searchParams.get("vista")).toBe("asesor");
+    fireEvent.click(correct);
+    fireEvent.click(await screen.findByRole("link", { name: /Volver a la bandeja/ }));
+    expect(await screen.findByRole("heading", { name: "QHN-TEST" })).toBeVisible();
+  });
+  it("si una selección anterior salió del filtro, quita el detalle sin cambiar a Desarrollador", async () => {
+    const dual = { ...author, areas: ["desarrollo", "soporte"], permissions: [...author.permissions, "updates.whats_new.test"] };
+    const base = "/actualizaciones/que-hay-de-nuevo";
+    get.mockImplementation(async path => path === "/whats-new/me" ? dual : { items: [], total: 0, page: 1, pageSize: 20 });
+    mount(<LiveWhatsNewPage />, `${base}?tab=fallidas&entry=not-here`, `${base}/*`);
+    expect(await screen.findByText("La entrada ya no está disponible con estos filtros.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Asesor" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("tab", { name: "Fallidas" })).toHaveAttribute("aria-selected", "true");
+  });
+  it("no da acceso a la vista del asesor solo por pasar vista y entry en la URL", async () => {
+    const base = "/actualizaciones/que-hay-de-nuevo";
+    get.mockImplementation(async path => path === "/whats-new/me" ? author : { items: [], total: 0, page: 1, pageSize: 20 });
+    mount(<LiveWhatsNewPage />, `${base}?vista=asesor&entry=test-entry`, `${base}/*`);
+    expect(await screen.findByRole("heading", { name: /Mis entradas/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Asesor" })).not.toBeInTheDocument();
+    expect(get.mock.calls.some(([path]) => path.includes("/queue") || path.endsWith("/test-entry"))).toBe(false);
   });
   it("mantiene checklist y avance locales y solo guarda juntos con el ETag de ronda", async () => {
     const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Avance local" }] }] };
@@ -413,6 +474,34 @@ describe("Qué hay de nuevo · API real", () => {
     expect(post).toHaveBeenCalledWith("/whats-new/reports/saved", { include: "todas", filters: {}, previewSha256: hash }, expect.objectContaining({ headers: expect.objectContaining({ "Idempotency-Key": expect.any(String) }) }));
     expect(post.mock.calls.some(([path]) => path === "/whats-new/reports")).toBe(false);
     expect(get).not.toHaveBeenCalled();
+  });
+  it("explica una vista previa vacía sin mostrar un documento en blanco ni permitir guardarlo", async () => {
+    const post = vi.mocked(api.post);
+    post.mockResolvedValueOnce({ html: "<h1>Reporte</h1>", entryCount: 0, approvedCount: 0, failedCount: 0, snapshotSha256: "a".repeat(64) });
+    mount(<ReportDialog filters={{}} onClose={() => {}} onSaved={vi.fn()} />);
+    expect(screen.getByText(/las entradas sin probar o en pruebas no se incluyen/i)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Ver vista previa" }));
+    expect(await screen.findByText(/no hay entradas con resultado de prueba/i)).toBeVisible();
+    expect(screen.queryByTitle("Vista previa del reporte")).toBeNull();
+    expect(screen.getByRole("button", { name: "Guardar reporte privado" })).toBeDisabled();
+  });
+  it.each([[403, "No tienes permiso para ver los reportes."], [404, "No encontrado."]])("distingue una lista de reportes vacía de un error HTTP %s", async (status, message) => {
+    const owner = { ...author, canUseSavedReports: true };
+    get.mockImplementation(async path => path === "/whats-new/me" ? owner : { items: [], total: 0, page: 1, pageSize: 20 });
+    const path = "/actualizaciones/que-hay-de-nuevo/reportes";
+    const pattern = "/actualizaciones/que-hay-de-nuevo/*";
+    const app = mount(<LiveWhatsNewPage />, path, pattern);
+    expect(await screen.findByText("No hay reportes guardados.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+    app.unmount();
+    get.mockImplementation(async endpoint => {
+      if (endpoint === "/whats-new/me") return owner;
+      throw Object.assign(new Error(message), { status });
+    });
+    mount(<LiveWhatsNewPage />, path, pattern);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reintentar" })).toBeVisible();
+    expect(screen.queryByText("No hay reportes guardados.")).toBeNull();
   });
   it("cuando cambia el reporte, mantiene filtros y exige generar otra vista previa", async () => {
     const post = vi.mocked(api.post);

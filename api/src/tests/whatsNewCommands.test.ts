@@ -10,7 +10,10 @@ export const doc = { type: "doc" as const, content: [{ type: "paragraph", conten
 export const context = (): CommandContext => ({
   actor: { id: "tester", email: "test@example.invalid", displayName: "Prueba", permissions: new Set(Object.values(PERMISSIONS)), areas: new Set(["desarrollo", "soporte"]) },
   now: new Date("2026-12-01T04:00:00Z"), newId: () => "11111111-1111-4111-8111-111111111111",
-  catalog: [{ code: "probar", label: "Probar", active: true, isOther: false }], users: new Map(), files: new Map(),
+  catalog: [
+    { code: "probar", label: "Probar", active: true, isOther: false },
+    { code: "correr_menu_web", label: "Correr la última versión del menú web", active: true, isOther: false },
+  ], users: new Map(), files: new Map(),
 });
 export const entry = (): EntryState => ({
   key: 1, id: "22222222-2222-4222-8222-222222222222", number: 1, status: "sin_probar", type: "mejora", system: "sag_web",
@@ -22,7 +25,11 @@ export const entry = (): EntryState => ({
 function held(): EntryState { return { ...entry(), status: "en_pruebas", currentRoundNo: 1, openRound: { id: "round", roundNo: 1, revisionNo: 1, holderId: "tester", checklist: [{ itemNo: 1, label: "Probar", checked: false }] } }; }
 
 describe("Qué hay de nuevo domain gates", () => {
-  it.each([{ actions: [] }, { actions: [{ code: "probar", label: "Probar", detail: null }] }])("publishes and corrects with optional actions %j", ({ actions }) => {
+  it.each([
+    { actions: [] },
+    { actions: [{ code: "probar", label: "Probar", detail: null }] },
+    { actions: [{ code: "correr_menu_web", label: "Correr la última versión del menú web", detail: null }] },
+  ])("publishes and corrects with optional actions %j", ({ actions }) => {
     const ctx = context(); ctx.actor.id = "developer";
     const state = { ...entry(), actions };
     expect(decidePublish(ctx, { ...state, status: "borrador" }).effects)

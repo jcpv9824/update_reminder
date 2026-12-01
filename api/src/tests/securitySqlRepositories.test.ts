@@ -26,11 +26,23 @@ describe("Security SQL read repositories", () => {
       area: "sales",
       password_updated_at: at, password_expires_at: null, must_change_password: false,
       last_login_at: at, created_at: at, created_by: "admin", updated_at: at,
-      updated_by: "admin", roles_json: '[{"value":"database_updater"}]', total_count: 1,
+      updated_by: "admin", roles_json: '[{"value":"database_updater"}]', business_areas_json: '[{"value":"soporte"},{"value":"desarrollo"}]', total_count: 1,
     });
-    expect(user).toMatchObject({ id: "user-1", roles: ["database_updater"], active: true, area: "sales" });
+    expect(user).toMatchObject({ id: "user-1", roles: ["database_updater"], active: true, area: "sales", businessAreas: ["soporte", "desarrollo"] });
     expect(JSON.stringify(user)).not.toContain("passwordHash");
     expect(JSON.stringify(user)).not.toContain("resetToken");
     expect(JSON.stringify(user)).not.toContain("tokenVersion");
+  });
+
+  it("uses the legacy profile area only where there are no explicit business areas", () => {
+    const row = {
+      source_id: "user-1", display_name: "Usuario", email: "user@example.test", active: true,
+      area: "support" as const, password_updated_at: at, password_expires_at: null, must_change_password: false,
+      last_login_at: at, created_at: at, created_by: "admin", updated_at: at, updated_by: "admin",
+      roles_json: "[]", total_count: 1,
+    };
+    expect(mapSqlPublicUser({ ...row, business_areas_json: "[]" }).businessAreas).toEqual(["soporte"]);
+    expect(mapSqlPublicUser({ ...row, business_areas_json: "[]", area: null }).businessAreas).toEqual([]);
+    expect(mapSqlPublicUser(row)).not.toHaveProperty("businessAreas");
   });
 });

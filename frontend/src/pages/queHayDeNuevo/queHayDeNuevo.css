@@ -163,6 +163,10 @@
 .qhdn-contadores { list-style: none; padding: 0; margin: 0 0 16px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .qhdn-contadores li { display: flex; flex-direction: column; }
 .qhdn-tabla-contenedor { overflow-x: auto; }
+.qhdn-paginacion { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding-block: 4px; }
+.qhdn-paginacion > * { flex: 0 0 auto; white-space: nowrap; }
+.qhdn-comandos-detalle .qhdn-accion-corregir { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--color-secondary); border-radius: 6px; padding: 6px 8px; color: var(--color-primary); background: var(--color-card); text-decoration: none; }
+.qhdn-comandos-detalle .qhdn-accion-corregir:hover { background: var(--color-bg); border-color: var(--color-primary); }
 .qhdn-celda-ruta { min-width: 220px; }
 .qhdn-celda-resumen { max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qhdn-detalle-estado { display: block; color: var(--color-text-muted); font-size: 12px; margin-top: 2px; }
@@ -488,13 +492,18 @@
 .qhdn-asesor-filtros label.qhdn-check { grid-column: 1 / -1; }
 .qhdn-asesor-filtros :is(input:not([type=checkbox]), select) { width: 100%; }
 .qhdn-asesor-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.qhdn-asesor-workspace.tiene-detalle { grid-template-columns: minmax(238px, .8fr) minmax(0, 2fr); }
-.qhdn-asesor-lista { list-style: none; display: grid; gap: 6px; padding: 0; margin: 0 0 8px; }
-.qhdn-asesor-fila { background: var(--color-card); color: var(--color-text); border: 1px solid var(--color-border); border-radius: 6px; overflow-wrap: anywhere; padding: 8px 10px; }
-.qhdn-asesor-fila.seleccionada { border-color: var(--color-secondary); box-shadow: inset 3px 0 0 var(--color-primary); }
-.qhdn-asesor-fila > p { margin: 4px 0; }
-.qhdn-asesor-fila-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; color: var(--color-text-muted); font-size: 12px; }
-.qhdn-asesor-fila-meta > a { margin-inline-start: auto; }
+.qhdn-asesor-workspace.tiene-detalle { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+.qhdn-asesor-workspace > section { min-width: 0; }
+.qhdn-tabla-asesor { margin-bottom: 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-card); }
+.qhdn-tabla-asesor table { margin: 0; min-width: 515px; }
+.qhdn-tabla-asesor th { background: var(--color-card); color: var(--color-primary); white-space: nowrap; }
+.qhdn-tabla-asesor td { vertical-align: top; overflow-wrap: anywhere; }
+.qhdn-tabla-asesor :is(th, td) { padding: 8px; }
+.qhdn-tabla-asesor td:nth-child(2), .qhdn-tabla-asesor td:nth-child(3) { width: 28%; }
+.qhdn-tabla-asesor .qhdn-detalle-estado { display: block; }
+.qhdn-tabla-asesor :is(time, .qhdn-accion-fila) { white-space: nowrap; }
+.qhdn-tabla-asesor .qhdn-fila-seleccionada > td { background: var(--color-bg); }
+.qhdn-tabla-asesor .qhdn-fila-seleccionada > td:first-child { box-shadow: inset 3px 0 0 var(--color-primary); }
 .qhdn-asesor-detalle { min-width: 0; overflow-wrap: anywhere; border-inline-start: 1px solid var(--color-border); padding-inline-start: 12px; }
 .qhdn-asesor-detalle .qhdn-cabecera-detalle h1 { margin-bottom: 6px; }
 .qhdn-asesor-detalle-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 8px; align-items: start; }
@@ -505,9 +514,7 @@
 .qhdn-asesor-detalle-grid summary { color: var(--color-primary); cursor: pointer; padding: 4px 0; }
 .qhdn-asesor-progreso progress { display: block; width: 100%; margin: 6px 0; accent-color: var(--color-success); }
 
-@media (max-width: 1360px) {
-  .qhdn-asesor-detalle .qhdn-asesor-detalle-grid { grid-template-columns: minmax(0, 1fr); }
-}
+.qhdn-asesor-detalle .qhdn-asesor-detalle-grid { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 980px) {
   .qhdn-asesor-filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .qhdn-asesor-workspace.tiene-detalle { grid-template-columns: minmax(0, 1fr); }

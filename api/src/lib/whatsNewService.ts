@@ -240,7 +240,8 @@ export const ReportSendInput = ReportInput.extend({ recipientIds: z.array(z.stri
 export const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 export function renderReport(entries: EntryDetail[]) {
   const text = (doc: Parameters<typeof extractPlainText>[0] | null) => escapeHtml(doc ? extractPlainText(doc, { forReport: true }) : "");
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte Qué hay de nuevo</title></head><body><h1>Reporte Qué hay de nuevo</h1>${entries.map((e) => `<article><h2>${escapeHtml(e.number)} · ${escapeHtml(e.primaryRoute)}</h2>
+  const empty = entries.length === 0 ? "<p>No hay entradas con resultado de prueba para estos filtros. Las entradas sin probar o en pruebas no se incluyen.</p>" : "";
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte Qué hay de nuevo</title></head><body><h1>Reporte Qué hay de nuevo</h1>${empty}${entries.map((e) => `<article><h2>${escapeHtml(e.number)} · ${escapeHtml(e.primaryRoute)}</h2>
     <p>${escapeHtml(e.status)} · ${escapeHtml(e.type ? TYPE_LABELS[e.type] : "")} · ${escapeHtml(entrySystems(e).map(system => SYSTEM_LABELS[system]).join(", "))}</p><p>Desarrollador: ${escapeHtml(e.developer.displayName)}</p>
     <p>Asesores: ${e.participants.filter((p) => p.role === "asesor").map((p) => escapeHtml(p.displayName)).join(", ")}</p>
     <p>Creada: ${escapeHtml(e.createdAt)} · Resultado: ${escapeHtml(e.resultAt)}</p><h3>Qué cambió</h3><pre>${text(e.whatChanged)}</pre>

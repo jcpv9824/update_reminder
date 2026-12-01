@@ -119,6 +119,13 @@ describe("management access", () => {
     expect(canReactivateUser(current, roles)).toBe(true);
   });
 
+  it("does not expose the user list and business areas to task, schedule or checklist viewers", () => {
+    const roles = [role("operations_read_only", [
+      "updates.tasks.view", "updates.schedules.view", "implementation.checklists.view",
+    ])];
+    expect(canListUsers(user(["operations_read_only"]), roles)).toBe(false);
+  });
+
   it("requires assign_roles when a user update changes roles", () => {
     const editorOnly = [role("editor", ["configuration.users.edit"])];
     const roleAssigner = [role("assigner", ["configuration.users.edit", "configuration.users.assign_roles"])];

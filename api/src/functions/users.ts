@@ -102,7 +102,7 @@ app.http("usersList", {
       const u = await getUserOrFail(req);
       if (!canListUsers(u, await loadRoleDefinitions())) return forbidden();
       const pagination = getPagination(req);
-      return ok(await readSqlPublicUsers(pagination));
+      return ok(await readSqlPublicUsers(pagination, process.env.WHATS_NEW_ENABLED === "true"));
     } catch (e) { return serverError(e); }
   },
 });

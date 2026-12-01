@@ -94,6 +94,7 @@ $expected = @(
   '084_catalog_sag_target_exact_domain.sql',
   '085_checklists.sql',
   '086_whats_new_editor_systems.sql',
+  '087_whats_new_web_menu_action.sql',
   'qa_checklists_rollback_smoke.sql'
 )
 
@@ -178,6 +179,40 @@ foreach ($editorBatch in $editorBatches) {
   } finally { $batchReader.Dispose() }
 }
 Write-Host 'PASS Novedades editor runner SQL batches and SHA-256 manifest' -ForegroundColor Green
+
+$webMenuName = '087_whats_new_web_menu_action.sql'
+$webMenuPath = Join-Path $resolvedSqlDirectory $webMenuName
+$webMenuBytes = [IO.File]::ReadAllBytes($webMenuPath)
+$webMenuHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($webMenuBytes)).ToLowerInvariant()
+$webMenuManifestRows = @(Get-Content -LiteralPath (Join-Path $resolvedSqlDirectory 'MANIFEST.sha256') |
+  Where-Object { $_ -match '^\S+\s+087_whats_new_web_menu_action\.sql\s*$' })
+if ($webMenuBytes -contains 13 -or $webMenuManifestRows.Count -ne 1 -or
+    $webMenuManifestRows[0] -cne "$webMenuHash  $webMenuName") {
+  throw 'Migration 087 requires LF and exactly one matching SHA-256 entry in MANIFEST.sha256.'
+}
+$webMenuBatches = @($runnerAst.FindAll({
+  param($node)
+  $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and
+  $node.StringConstantType -eq 'DoubleQuotedHereString' -and
+  ($node.Value.Contains('THROW 53606,') -or
+   $node.Value.Contains("EXEC sys.sp_executesql N'`$webMenuSql';") -or
+   $node.Value.Contains('AS whats_new_web_menu_ready;'))
+}, $true))
+if ($webMenuBatches.Count -ne 4) { throw 'Expected all four target-bound Novedades web menu batches.' }
+$webMenuSql = [Text.Encoding]::UTF8.GetString($webMenuBytes).Replace("'", "''")
+foreach ($webMenuBatch in $webMenuBatches) {
+  if (-not $webMenuBatch.Value.StartsWith("IF DB_NAME()<>N'`$expectedDatabase'")) {
+    throw 'Migration 087 batches must verify the actual database before querying or writing.'
+  }
+  $batch = $webMenuBatch.Value.Replace('$expectedDatabase', 'PortalSAGWeb-TEST').Replace('$name', $webMenuName).Replace('$hash', $webMenuHash).Replace('$webMenuSql', $webMenuSql)
+  $batchReader = [IO.StringReader]::new($batch)
+  try {
+    $batchErrors = $null
+    $null = $parser.Parse($batchReader, [ref]$batchErrors)
+    if ($batchErrors.Count) { throw "Invalid Novedades web menu runner batch: $($batchErrors[0].Message)" }
+  } finally { $batchReader.Dispose() }
+}
+Write-Host 'PASS Novedades web menu runner SQL batches and SHA-256 manifest' -ForegroundColor Green
 
 foreach ($name in $expected) {
   $path = Join-Path $resolvedSqlDirectory $name

@@ -18,6 +18,7 @@ export const ACCIONES_INICIALES: AccionPredefinida[] = [
   { id: "leer_reglas", nombre: "Leer las reglas de negocio", orden: 1, activa: true },
   { id: "dar_permiso", nombre: "Dar permiso a la opción", orden: 2, activa: true },
   { id: "probar_opciones", nombre: "Probar estas opciones o módulos", orden: 3, activa: true },
+  { id: "correr_menu_web", nombre: "Correr la última versión del menú web", orden: 4, activa: true },
   { id: "otro", nombre: "Otro", orden: 4, activa: true },
 ];
 

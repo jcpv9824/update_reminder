@@ -364,6 +364,10 @@ El usuario inicial es **Laura Méndez**, que tiene las áreas Desarrollo y Sopor
 | Fechas públicas | Mes actual, Últimos 3 meses, Último año, Todo y Rango. La fecha es el mes de aprobación. |
 | Rutas | Siempre a mano. Nivel 1 fijo (Barra de navegación o Barra lateral) también para SAG Clásico, lo que reemplaza el «Menú principal» de H-07. Sin menú de referencia, sin sugerencias y sin «Otro…». |
 | Configuración | Solo acciones predefinidas y enlace para clientes. Sin carga de menú ni Excel. |
+
+La acción predefinida **Correr la última versión del menú web** se incorpora con
+la migración 087. Puede marcarse sin detalle, igual que las demás acciones
+predefinidas. La migración no modifica acciones configuradas anteriormente.
 | Fallida | Exige un hallazgo **vigente** (no anulado) de la ronda actual. |
 | Corregir desde `sin_probar` | No crea ronda: nadie había probado. Desde `fallida`, sí la crea. |
 | Texto para clientes después de probado | Lo edita un asesor que no sea autor ni editor; `publish_client` aún no se simula. |

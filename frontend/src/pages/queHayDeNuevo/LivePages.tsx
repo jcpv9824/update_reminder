@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
@@ -18,6 +18,12 @@ import { routeDtoText } from "./contrato";
 import "./queHayDeNuevo.css";
 
 const base = "/actualizaciones/que-hay-de-nuevo";
+type SwitchableView = "desarrollador" | "asesor";
+function withWhatsNewSearch(path: string, search: URLSearchParams, view?: SwitchableView) {
+  const params = new URLSearchParams(search);
+  if (view) params.set("vista", view);
+  return params.size ? `${path}?${params}` : path;
+}
 const types: TipoEntrada[] = ["nuevo", "mejora", "regla_negocio", "sp_critico"];
 const key = ["whats-new"];
 const Scope = createContext<string[]>(key);
@@ -38,7 +44,7 @@ function ReadDoc({ value, publicProfile = false, privateMedia = false }: { value
   return <VisorEnriquecido valor={doc} archivosPrivados={privateMedia && !publicProfile} />;
 }
 function PageControl({ page, total, size, onChange }: { page: number; total: number; size: number; onChange: (n: number) => void }) {
-  return <div className="qhdn-fila" aria-label="Paginación"><button disabled={page <= 1} onClick={() => onChange(page - 1)}>Anterior</button><span role="status">Página {page} · {total} resultados</span><button disabled={page * size >= total} onClick={() => onChange(page + 1)}>Siguiente</button></div>;
+  return <nav className="qhdn-paginacion" aria-label="Paginación"><button type="button" disabled={page <= 1} onClick={() => onChange(page - 1)}>Anterior</button><span role="status">Página {page} · {total} resultados</span><button type="button" disabled={page * size >= total} onClick={() => onChange(page + 1)}>Siguiente</button></nav>;
 }
 function RemoveButton({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick: () => void }) {
   return <button type="button" className="peligro qhdn-icono-eliminar" aria-label={label} title={label} disabled={disabled} onClick={onClick}><Trash2 size={16} aria-hidden="true" /></button>;
@@ -127,7 +133,7 @@ export function LiveWhatsNewPage() {
 }
 function PrivateWhatsNew() {
   const me = useMe();
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
   const [workDirty, setWorkDirty] = useState(false);
   if (me.isPending) return <Loading />;
   if (me.error) return <><Feedback error={me.error} /><button onClick={() => me.refetch()}>Reintentar</button></>;
@@ -136,18 +142,28 @@ function PrivateWhatsNew() {
   const test = actor.areas.includes("soporte") && can(actor, "updates.whats_new.test");
   const read = actor.views.includes("lectura");
   const browseEntries = dev || actor.superAdmin === true;
-  const view = chosen && ((chosen === "desarrollador" && browseEntries) || (chosen === "asesor" && test))
-    ? chosen : dev ? "desarrollador" : test ? "asesor" : browseEntries ? "desarrollador" : read ? "lectura" : null;
+  const chosen = params.get("vista");
+  const view = chosen === "desarrollador" && browseEntries ? "desarrollador"
+    : test && (chosen === "asesor" || (chosen === null && params.has("entry"))) ? "asesor"
+    : dev ? "desarrollador" : test ? "asesor" : browseEntries ? "desarrollador" : read ? "lectura" : null;
   if (!can(actor, "updates.whats_new.view") || !view) return <div className="alerta-error" role="alert">No tienes un área y permisos habilitados para esta opción. Solicita acceso al administrador.</div>;
-  const choose = (next: string) => { if (view !== next && (!workDirty || leaveWithChanges())) setChosen(next); };
+  const choose = (next: SwitchableView) => {
+    if (view === next || (workDirty && !leaveWithChanges())) return;
+    setParams(current => {
+      const params = new URLSearchParams(current);
+      params.set("vista", next);
+      return params;
+    }, { preventScrollReset: true });
+  };
+  const pinnedView = view === "lectura" ? undefined : view;
   return <div className="qhdn-pagina">{browseEntries && test && <div className="qhdn-visiones"><div className="qhdn-selector-vision" role="group" aria-label="Visión"><button aria-pressed={view === "desarrollador"} onClick={() => choose("desarrollador")}>{dev ? "Desarrollador" : "Entradas del equipo"}</button><button aria-pressed={view === "asesor"} onClick={() => choose("asesor")}>Asesor</button></div></div>}
     <Routes>
       <Route path="nueva" element={dev ? <LiveForm me={actor} /> : <p role="alert">No tienes permiso para crear entradas.</p>} />
       <Route path=":id/editar" element={dev ? <LoadForm me={actor} /> : <p role="alert">No tienes permiso para editar entradas.</p>} />
       <Route path=":id/corregir" element={dev || can(actor, "configuration.whats_new.manage") ? <LoadForm me={actor} correction /> : <p role="alert">No tienes permiso para corregir entradas.</p>} />
       <Route path="reportes" element={actor.canUseSavedReports ? <SavedReports /> : <p role="alert">No tienes permiso para ver los reportes guardados.</p>} />
-      <Route path=":id" element={<LiveEntry me={actor} developerView={view === "desarrollador"} onDirtyChange={setWorkDirty} />} />
-      <Route index element={view === "desarrollador" ? <DeveloperList me={actor} canCreate={dev} /> : <LiveList me={actor} onDirtyChange={setWorkDirty} />} />
+      <Route path=":id" element={<LiveEntry me={actor} developerView={view === "desarrollador"} returnTo={withWhatsNewSearch(base, params, pinnedView)} onDirtyChange={setWorkDirty} />} />
+      <Route index element={view === "desarrollador" ? <DeveloperList me={actor} canCreate={dev} /> : <LiveList me={actor} view={view} onDirtyChange={setWorkDirty} />} />
     </Routes>
   </div>;
 }
@@ -164,6 +180,7 @@ function statusDetail(row: EntrySummary) {
   return null;
 }
 function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
+  const [params] = useSearchParams();
   const key = useContext(Scope);
   const tabsId = useId();
   const [tab, setTab] = useState<DeveloperTab>("todas");
@@ -181,8 +198,8 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
     <header className="qhdn-encabezado">
       <h1>Qué hay de nuevo · {canCreate ? "Mis entradas" : "Entradas del equipo"}</h1>
       <div className="qhdn-fila">
-        {me.canUseSavedReports && <Link className="qhdn-enlace-reportes" to={`${base}/reportes`}>Reportes guardados</Link>}
-        {canCreate && <Link className="qhdn-boton-primario-enlace" to={`${base}/nueva`}><Plus size={16} aria-hidden="true" /> Nueva entrada</Link>}
+        {me.canUseSavedReports && <Link className="qhdn-enlace-reportes" to={withWhatsNewSearch(`${base}/reportes`, params, "desarrollador")}>Reportes guardados</Link>}
+        {canCreate && <Link className="qhdn-boton-primario-enlace" to={withWhatsNewSearch(`${base}/nueva`, params)}><Plus size={16} aria-hidden="true" /> Nueva entrada</Link>}
       </div>
     </header>
     <p className="alerta alerta-info qhdn-aviso-desarrollador">Las entradas publicadas se consultan en solo lectura. El detalle muestra el avance de las pruebas y sus hallazgos; puedes corregir una entrada propia cuando el estado lo permite.</p>
@@ -210,7 +227,7 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
             return <tr key={e.id}><td><EtiquetaTipo tipo={e.type} /></td><td className="qhdn-celda-ruta">{e.primaryRoute || "—"}<small className="qhdn-detalle-estado">{e.number}</small></td>
               <td className="qhdn-celda-resumen">{e.summary || <span className="texto-ayuda">Sin descripción</span>}</td><td><EtiquetaSistema sistema={e.system} sistemas={e.systems} /></td>{showAuthor && <td>{e.developer.displayName}</td>}
               <td><EtiquetaEstadoQhdn estado={e.status} />{detail && <small className="qhdn-detalle-estado">{detail}</small>}</td><td><time dateTime={e.createdAt}>{prettyDate(e.createdAt)}</time></td>
-              <td><div className="acciones-tabla"><Link className="qhdn-accion-fila" to={`${base}/${e.id}${continueDraft ? "/editar" : ""}`} aria-label={`${continueDraft ? "Continuar" : "Ver detalle de"} ${e.number}`}>{continueDraft ? "Continuar" : "Ver detalle"}</Link>{e.status === "borrador" && e.canDelete === true && <RemoveButton label={`Eliminar ${e.number}`} onClick={() => setRemoving(e)} />}</div></td></tr>;
+              <td><div className="acciones-tabla"><Link className="qhdn-accion-fila" to={withWhatsNewSearch(`${base}/${e.id}${continueDraft ? "/editar" : ""}`, params)} aria-label={`${continueDraft ? "Continuar" : "Ver detalle de"} ${e.number}`}>{continueDraft ? "Continuar" : "Ver detalle"}</Link>{e.status === "borrador" && e.canDelete === true && <RemoveButton label={`Eliminar ${e.number}`} onClick={() => setRemoving(e)} />}</div></td></tr>;
           })}</tbody>
         </table></div>}
         <PageControl page={page} total={entries.data.total} size={entries.data.pageSize} onChange={setPage} />
@@ -228,7 +245,7 @@ function previousBogotaMonth() {
   const month = Number(date.find(part => part.type === "month")?.value);
   return `${month === 1 ? year - 1 : year}-${String(month === 1 ? 12 : month - 1).padStart(2, "0")}`;
 }
-function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolean) => void }) {
+function LiveList({ me, view, onDirtyChange }: { me: Me; view: "asesor" | "lectura"; onDirtyChange: (value: boolean) => void }) {
   const key = useContext(Scope);
   const navigate = useNavigate();
   const tabsId = useId();
@@ -259,20 +276,27 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
   const active = entries.data?.items.find(row => row.id === selected);
   const unselected = new URLSearchParams(params);
   unselected.delete("entry");
-  const returnTo = `${base}${unselected.size ? `?${unselected}` : ""}`;
+  const pinnedView = view === "asesor" ? view : undefined;
+  const returnTo = withWhatsNewSearch(base, unselected, pinnedView);
   useEffect(() => {
     if (!selected || !entries.isSuccess || active) return;
     // Do not unmount an editor with unsaved data because a background refetch
     // changed membership. The explicit navigation guard remains in force.
     if (dirty.current) return;
     setNotice("La entrada ya no está disponible con estos filtros.");
-    setParams(current => { const clean = new URLSearchParams(current); clean.delete("entry"); return clean; }, { replace: true });
-  }, [selected, active, entries.isSuccess, setParams]);
+    setParams(current => {
+      const clean = new URLSearchParams(current);
+      clean.delete("entry");
+      if (pinnedView) clean.set("vista", pinnedView);
+      return clean;
+    }, { replace: true });
+  }, [selected, active, entries.isSuccess, pinnedView, setParams]);
   function change(field: string, value: string, keepPage = false, replace = false) {
     if (dirty.current && !leaveWithChanges()) return false;
     setNotice("");
     setParams(current => {
       const next = new URLSearchParams(current);
+      if (pinnedView) next.set("vista", pinnedView);
       next.delete("entry");
       if (!keepPage) next.delete("page");
       if (value) next.set(field, value);
@@ -284,13 +308,14 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
   const selectEntry = (id: string) => {
     const next = new URLSearchParams(params);
     next.set("entry", id);
-    return `${base}?${next}`;
+    return withWhatsNewSearch(base, next, pinnedView);
   };
+  const personLabel = tab === "sin_probar" ? "Asesor asignado" : tab === "en_pruebas" ? "En pruebas por" : "Última persona que probó";
   return <>
     <header className="qhdn-encabezado qhdn-asesor-encabezado">
       <div><h1>Qué hay de nuevo · Bandeja de pruebas</h1></div>
       <div className="qhdn-fila"><button type="button" disabled={entries.isFetching} onClick={() => void entries.refetch()}>Actualizar bandeja</button>
-        {me.canUseSavedReports && <Link className="qhdn-enlace-reportes" to={`${base}/reportes`}>Reportes guardados</Link>}
+        {me.canUseSavedReports && <Link className="qhdn-enlace-reportes" to={withWhatsNewSearch(`${base}/reportes`, params, pinnedView)}>Reportes guardados</Link>}
         {done && can(me, "updates.whats_new.report") && <button className="primario" type="button" onClick={() => { if (!dirty.current) setReport(true); }} disabled={dirty.current}>{me.canUseSavedReports ? "Preparar reporte privado" : "Vista previa del reporte"}</button>}</div>
     </header>
     <div className="qhdn-pestanas qhdn-asesor-pestanas" role="tablist" aria-label="Pruebas">
@@ -313,16 +338,23 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
     <div className={selected ? "qhdn-asesor-workspace tiene-detalle" : "qhdn-asesor-workspace"}>
       <section id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`}>
         {entries.isPending ? <Loading /> : entries.error ? <><Feedback error={entries.error} /><button type="button" onClick={() => void entries.refetch()}>Reintentar</button></> :
-          <>{entries.data.items.length ? <ul className="qhdn-asesor-lista" aria-label="Entradas de la bandeja">{entries.data.items.map(e => {
+          <>{entries.data.items.length ? <div className="qhdn-tabla-contenedor qhdn-tabla-asesor" tabIndex={0} role="region" aria-label="Tabla de la bandeja de pruebas">
+            <table>
+              <caption className="sr-only">Entradas de la bandeja</caption>
+              <thead><tr><th scope="col">Tipo</th><th scope="col">Ruta</th><th scope="col">Qué cambió</th><th scope="col">Prueba</th><th scope="col">Acción</th></tr></thead>
+              <tbody>{entries.data.items.map(e => {
             const person = tab === "sin_probar" ? e.initialAssigneeName : tab === "en_pruebas" ? e.holder?.displayName : e.lastTesterName;
-            const personLabel = tab === "sin_probar" ? "Asesor asignado" : tab === "en_pruebas" ? "En pruebas por" : "Última persona que probó";
-            return <li key={e.id} className={selected === e.id ? "qhdn-asesor-fila seleccionada" : "qhdn-asesor-fila"}>
-              <div className="qhdn-etiquetas"><strong>{e.number}</strong><EtiquetaTipo tipo={e.type} /><EtiquetaSistema sistema={e.system} sistemas={e.systems} />{tab === "aprobadas" && typeof e.showToClients === "boolean" && <span className="qhdn-detalle-estado">{visibilityLabel(e.showToClients, me.publicEnabled)}</span>}</div>
-              <p>{e.summary || "Sin descripción"}{e.primaryRoute && <small className="qhdn-detalle-estado">{e.primaryRoute}</small>}</p>
-              <div className="qhdn-asesor-fila-meta"><span>{personLabel}: <strong>{person || "—"}</strong></span><time dateTime={e.createdAt}>{prettyDate(e.createdAt)}</time>
-                <Link className="qhdn-accion-fila" to={selectEntry(e.id)} preventScrollReset aria-current={selected === e.id ? "location" : undefined} aria-label={`Ver detalle de ${e.number}`}>Ver detalle</Link></div>
-            </li>;
-          })}</ul> : <p className="tarjeta">No hay entradas con estos filtros.</p>}
+            return <tr key={e.id} className={selected === e.id ? "qhdn-fila-seleccionada" : undefined}>
+              <td><EtiquetaTipo tipo={e.type} /></td>
+              <td>{e.primaryRoute || "Sin ruta"}<small className="qhdn-detalle-estado">{e.number}</small><EtiquetaSistema sistema={e.system} sistemas={e.systems} /></td>
+              <td>{e.summary || "Sin descripción"}</td>
+              <td><small className="qhdn-detalle-estado">{personLabel}</small><strong>{person || "—"}</strong><small className="qhdn-detalle-estado">Creada: <time dateTime={e.createdAt}>{prettyDate(e.createdAt)}</time></small>
+                {tab === "aprobadas" && typeof e.showToClients === "boolean" && <small className="qhdn-detalle-estado">{visibilityLabel(e.showToClients, me.publicEnabled)}</small>}</td>
+              <td><Link className="qhdn-accion-fila" to={selectEntry(e.id)} preventScrollReset aria-current={selected === e.id ? "location" : undefined} aria-label={`Ver detalle de ${e.number}`}>Ver detalle</Link></td>
+            </tr>;
+          })}</tbody>
+            </table>
+          </div> : <p className="tarjeta">No hay entradas con estos filtros.</p>}
           <PageControl page={page} total={entries.data.total} size={entries.data.pageSize} onChange={value => change("page", String(value), true)} /></>}
       </section>
       {selected && (active || dirty.current) && <section className="qhdn-asesor-detalle" aria-label="Entrada seleccionada">
@@ -330,7 +362,7 @@ function LiveList({ me, onDirtyChange }: { me: Me; onDirtyChange: (value: boolea
           onDirtyChange={reportDirty} />
       </section>}
     </div>
-    {report && <ReportDialog filters={{ type, system, createdMonth, q }} result={result} onClose={() => setReport(false)} onSaved={me.canUseSavedReports ? id => navigate(`${base}/reportes/${encodeURIComponent(id)}`) : undefined} />}
+    {report && <ReportDialog filters={{ type, system, createdMonth, q }} result={result} onClose={() => setReport(false)} onSaved={me.canUseSavedReports ? id => navigate(withWhatsNewSearch(`${base}/reportes/${encodeURIComponent(id)}`, params, pinnedView)) : undefined} />}
   </>;
 }
 
@@ -393,6 +425,8 @@ function LoadForm({ me, correction = false }: { me: Me; correction?: boolean }) 
   return <LiveForm me={me} entry={entry.data} correction={correction} key={id} />;
 }
 function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto; correction?: boolean }) {
+  const [params] = useSearchParams();
+  const fromAdvisor = params.get("vista") === "asesor" && me.areas.includes("soporte") && can(me, "updates.whats_new.test");
   const key = useContext(Scope);
   const saveDraft = useMemo(() => createDraftSaveSession(), []);
   const pendingImages = useMemo(createPendingImages, []);
@@ -490,7 +524,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
     setLocalError("");
     try {
       const result = await persistDraft();
-      if (publish) { await op.mutateAsync(() => whatsNewApi.command(result.id, "publish", result.etag)); navigate(`${base}/${result.id}`); }
+      if (publish) { await op.mutateAsync(() => whatsNewApi.command(result.id, "publish", result.etag)); navigate(withWhatsNewSearch(`${base}/${result.id}`, params)); }
       else setMessage("Borrador guardado.");
     } catch { /* draft and publish errors are displayed without replacing local edits */ }
     finally { if (publish) { publishing.current = false; setSubmitting(false); } }
@@ -532,7 +566,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
   const title = correction ? "Corregir y volver a publicar" : saved ? "Editar borrador" : "Nueva entrada";
   return <PrivateImageReaderContext.Provider value={readImage}>
     <header className="qhdn-formulario-cabecera">
-      <Link to={base}>← Volver a mis entradas</Link>
+      <Link to={withWhatsNewSearch(base, params, fromAdvisor ? "asesor" : undefined)}>{fromAdvisor ? "← Volver a la bandeja" : "← Volver a mis entradas"}</Link>
       <h1>{title} · Qué hay de nuevo</h1>
       <div className="qhdn-etiquetas"><EtiquetaEstadoQhdn estado={saved?.status ?? "borrador"} />{saved?.number && <span className="qhdn-detalle-identificador">{saved.number}</span>}</div>
     </header>
@@ -577,7 +611,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
             {mayRemove && <RemoveButton label="Eliminar entrada" disabled={formLocked || draftPending || uploading} onClick={() => {
               if (!inFlightDraft.current && !uploadBusy.current && !publishing.current) setRemoving(true);
             }} />}
-            {correction ? <button type="button" className="primario" disabled={formLocked || uploading} onClick={() => op.mutateAsync(() => whatsNewApi.command(entry!.id, "correct", entry!.etag, { whatChanged: form.queCambio, requiredActions: draftFromForm(form).requiredActions, correctionNote: note, ...richLayoutVersion(entry!.whatChanged, form.queCambio) })).then(() => navigate(`${base}/${entry!.id}`)).catch(() => {})}>Corregir y volver a publicar</button> : <>
+            {correction ? <button type="button" className="primario" disabled={formLocked || uploading} onClick={() => op.mutateAsync(() => whatsNewApi.command(entry!.id, "correct", entry!.etag, { whatChanged: form.queCambio, requiredActions: draftFromForm(form).requiredActions, correctionNote: note, ...richLayoutVersion(entry!.whatChanged, form.queCambio) })).then(() => navigate(withWhatsNewSearch(fromAdvisor && params.has("entry") ? base : `${base}/${entry!.id}`, params, fromAdvisor ? "asesor" : undefined))).catch(() => {})}>Corregir y volver a publicar</button> : <>
               <button type="submit" disabled={formLocked || draftPending || uploading || conflict}>Guardar borrador</button>
               <button type="button" className="primario" disabled={formLocked || draftPending || uploading || conflict || missing.length > 0} aria-describedby={missing.length ? missingId : undefined} onClick={() => void save(true)}>Publicar a Soporte</button>
             </>}
@@ -621,6 +655,9 @@ function useStableActionKey() {
   };
 }
 function EntryContent({ me, entry: e, developerView, returnTo, onDirtyChange }: { me: Me; entry: EntryDto & Advisors; developerView: boolean; returnTo: string; onDirtyChange?: (dirty: boolean) => void }) {
+  const [params] = useSearchParams();
+  const correctionView = developerView ? "desarrollador"
+    : me.areas.includes("soporte") && can(me, "updates.whats_new.test") ? "asesor" : undefined;
   const key = useContext(Scope); const qc = useQueryClient();
   const op = useOperation();
   const [confirm, setConfirm] = useState<string | null>(null); const [reason, setReason] = useState("");
@@ -706,14 +743,14 @@ function EntryContent({ me, entry: e, developerView, returnTo, onDirtyChange }: 
   return <><Link className={developerView ? "qhdn-volver-desarrollador" : undefined} to={returnTo}>{developerView ? "← Volver a mis entradas" : "← Volver a la bandeja"}</Link>
     <header className="qhdn-encabezado qhdn-cabecera-detalle">
       <div><h1>{developerView ? "Detalle de la entrada" : e.number}</h1><div className="qhdn-etiquetas">{developerView && <span className="qhdn-detalle-identificador">{e.number}</span>}<EtiquetaTipo tipo={e.type} /><EtiquetaSistema sistema={e.system} sistemas={e.systems} /><EtiquetaEstadoQhdn estado={e.status} /></div></div>
-      {developerView && author && e.status === "borrador" && <Link className="qhdn-boton-primario-enlace" to={`${base}/${e.id}/editar`}>Continuar edición</Link>}
+      {developerView && author && e.status === "borrador" && <Link className="qhdn-boton-primario-enlace" to={withWhatsNewSearch(`${base}/${e.id}/editar`, params)}>Continuar edición</Link>}
     </header>
     {developerView && (e.status !== "borrador" || !author) && <p className="alerta alerta-info qhdn-aviso-desarrollador"><strong>Solo lectura.</strong> {(author || manage) && ["sin_probar", "fallida"].includes(e.status) ? "Usa la acción de corrección para modificar el cambio y devolverlo a Soporte." : "En este estado no puedes editar la entrada."}</p>}
     {!approving && <Feedback error={op.error} />}
     <div className="qhdn-fila qhdn-comandos-detalle">
       {author && e.status === "borrador" && <>{!developerView && <Link to={`${base}/${e.id}/editar`}>Editar borrador</Link>}<button type="button" disabled={blocking} onClick={() => command("publish")}>Publicar a Soporte</button></>}
+      {(author || manage) && ["sin_probar", "fallida"].includes(e.status) && <Link className="qhdn-accion-corregir" to={withWhatsNewSearch(`${base}/${e.id}/corregir`, params, correctionView)}><Pencil size={16} aria-hidden="true" />Corregir y volver a publicar</Link>}
       {!removed && e.canDelete === true && <RemoveButton label="Eliminar entrada" disabled={blocking} onClick={() => setRemoving(true)} />}
-      {(author || manage) && ["sin_probar", "fallida"].includes(e.status) && <Link to={`${base}/${e.id}/corregir`}>Corregir y volver a publicar</Link>}
       {!developerView && e.status === "sin_probar" && <button className="primario" type="button" disabled={!mayTest || blocking} onClick={() => command("take")}>Tomar para probar</button>}
       {mine && mayTest && <>
         <button type="button" onClick={() => setConfirm("release")} disabled={blocking}>Soltar</button>
@@ -874,16 +911,20 @@ export function ReportDialog({ filters, onClose, onSaved, result }: { filters: R
     <fieldset disabled={busy}><legend>Qué incluir</legend>{([["todas", "Todas"], ["aprobadas", "Solo aprobadas"], ["fallidas", "Solo fallidas"]] as const).map(([value, label]) => <label className="qhdn-radio" key={value}><input type="radio" name="include" value={value} checked={include === value} onChange={() => { setInclude(value); setPreview(null); }} />{label}</label>)}</fieldset>
     <label>{monthField === "createdMonth" ? "Mes de creación del reporte (opcional)" : "Mes del reporte (opcional)"}<input type="month" value={month} disabled={busy} onChange={event => { setMonth(event.target.value); setPreview(null); }} /></label>
     <p className="texto-ayuda">{onSaved ? "El reporte se guarda en el Portal de forma privada. No se envían correos." : "La vista previa no guarda un reporte ni envía correos."}</p>
+    <p className="texto-ayuda">El reporte incluye entradas con resultado de prueba: aprobadas (incluidas las archivadas) o fallidas. Las entradas sin probar o en pruebas no se incluyen.</p>
     {staleReport ? <p role="alert">Los datos del reporte cambiaron. Genera una nueva vista previa antes de guardar.</p> : <Feedback error={previewOp.error || saveOp.error} />}
     {busy && <p role="status">{saveOp.isPending ? "Guardando reporte…" : "Preparando vista previa…"}</p>}
     <div className="qhdn-fila">
       <button type="button" disabled={busy} onClick={() => run("preview")}>Ver vista previa</button>
       {onSaved && <button type="button" className="primario" disabled={busy || !approvedPreview} onClick={() => run("save")}>Guardar reporte privado</button>}
     </div>
-    {preview && <><p>{preview.result.entryCount} entradas · {preview.result.approvedCount} aprobadas · {preview.result.failedCount} fallidas</p><ReportFrame html={preview.result.html} title="Vista previa del reporte" /></>}
+    {preview && (preview.result.entryCount === 0
+      ? <p role="status">No hay entradas con resultado de prueba para estos filtros. Cambia los filtros o vuelve cuando haya pruebas finalizadas.</p>
+      : <><p>{preview.result.entryCount} entradas · {preview.result.approvedCount} aprobadas · {preview.result.failedCount} fallidas</p><ReportFrame html={preview.result.html} title="Vista previa del reporte" /></>)}
   </Dialogo>;
 }
 function SavedReports() {
+  const [params] = useSearchParams();
   const key = useContext(Scope);
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -893,7 +934,7 @@ function SavedReports() {
   const [feedback, setFeedback] = useState("");
   const reports = useQuery({ queryKey: [...key, "saved-reports", page], queryFn: () => whatsNewApi.savedReports(page) });
   return <>
-    <Link to={base}>← Volver a Qué hay de nuevo</Link>
+    <Link to={withWhatsNewSearch(base, params)}>← Volver a Qué hay de nuevo</Link>
     <header className="qhdn-encabezado"><h1>Reportes guardados</h1><button className="primario" type="button" onClick={() => setPreparing(true)}>Preparar reporte privado</button></header>
     <p className="texto-ayuda">Los reportes son privados. Guardar o eliminar un reporte no envía correos.</p>
     {feedback && <p role="status">{feedback}</p>}
@@ -906,7 +947,7 @@ function SavedReports() {
             <td>{report.generatedBy.displayName}</td>
             <td>{report.entryCount} · {report.approvedCount} aprobadas · {report.failedCount} fallidas</td>
             <td><div className="acciones-tabla">
-              <Link className="qhdn-enlace-reportes" to={`${base}/reportes/${encodeURIComponent(report.id)}`}>Abrir reporte</Link>
+              <Link className="qhdn-enlace-reportes" to={withWhatsNewSearch(`${base}/reportes/${encodeURIComponent(report.id)}`, params)}>Abrir reporte</Link>
               {report.canDelete && <RemoveButton label="Eliminar reporte" onClick={() => { setFeedback(""); setRemoving(report); }} />}
             </div></td>
           </tr>)}</tbody>
@@ -915,7 +956,7 @@ function SavedReports() {
     </>}
     {preparing && <ReportDialog filters={{}} onClose={() => setPreparing(false)} onSaved={id => {
       void qc.invalidateQueries({ queryKey: [...key, "saved-reports"] });
-      navigate(`${base}/reportes/${encodeURIComponent(id)}`);
+      navigate(withWhatsNewSearch(`${base}/reportes/${encodeURIComponent(id)}`, params));
     }} />}
     {removing && <RemovalDialog title="Eliminar reporte" onClose={() => setRemoving(null)} remove={() => whatsNewApi.deleteReport(removing.id)} onRemoved={() => {
       qc.removeQueries({ queryKey: [...key, "report", removing.id], exact: true });
@@ -930,9 +971,10 @@ export function LiveReportPage() {
   return <PrivateScope><PrivateReport /></PrivateScope>;
 }
 function PrivateReport() {
+  const [params] = useSearchParams();
   const key = useContext(Scope);
   const { id = "" } = useParams(); const report = useQuery({ queryKey: [...key, "report", id], queryFn: () => api.getText(`/whats-new/reports/${encodeURIComponent(id)}`, { credentials: "include" }), retry: false });
-  return <main className="qhdn-pagina qhdn-reporte-completo"><Link to={`${base}/reportes`}>← Volver a reportes guardados</Link><h1>Reporte de pruebas</h1>{report.isPending ? <Loading /> : report.error ? <Feedback error={report.error} /> : <ReportFrame html={report.data} title="Reporte completo" />}</main>;
+  return <main className="qhdn-pagina qhdn-reporte-completo"><Link to={withWhatsNewSearch(`${base}/reportes`, params)}>← Volver a reportes guardados</Link><h1>Reporte de pruebas</h1>{report.isPending ? <Loading /> : report.error ? <Feedback error={report.error} /> : <ReportFrame html={report.data} title="Reporte completo" />}</main>;
 }
 
 export function LiveConfigPage() {

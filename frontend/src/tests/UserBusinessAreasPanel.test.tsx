@@ -80,12 +80,14 @@ describe("áreas de negocio del usuario", () => {
   it("no cierra otro diálogo al terminar un guardado después de desmontar", async () => {
     let finish!: (value: unknown) => void;
     put.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const { saved, unmount } = mount();
+    const { saved, unmount, client } = mount();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     await screen.findByRole("checkbox", { name: "Soporte" });
     fireEvent.click(screen.getByRole("button", { name: "Guardar áreas" }));
     await waitFor(() => expect(put).toHaveBeenCalledOnce());
     unmount();
     await act(async () => { finish({ areas: ["soporte"], etag: '"v2"' }); });
     expect(saved).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["usuarios", "pagina"] });
   });
 });

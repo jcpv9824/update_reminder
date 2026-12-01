@@ -120,7 +120,9 @@ register("whatsNewSavedReports", "whats-new/reports/saved", ["GET", "POST"], asy
   return { response: { status: result.replayed ? 200 : 201, jsonBody: { id: result.id },
     headers: result.replayed ? { "Idempotency-Replayed": "true" } : {} } };
 });
-register("whatsNewReportRead", "whats-new/reports/{id}", ["GET", "DELETE"], async (r, a) => {
+// The GUID constraint keeps the literal GET /reports/saved out of the detail
+// handler, regardless of how the Functions host orders registrations.
+register("whatsNewReportRead", "whats-new/reports/{id:guid}", ["GET", "DELETE"], async (r, a) => {
   if (r.method === "DELETE") {
     requirePermission(a!, access.savedReports);
     z.object({}).strict().parse(await body(r));

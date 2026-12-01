@@ -4,7 +4,7 @@ import { Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { WHATS_NEW_ENABLED } from "../featureFlags";
-import UserBusinessAreasPanel from "../components/UserBusinessAreasPanel";
+import UserBusinessAreasPanel, { BUSINESS_AREAS, type BusinessArea } from "../components/UserBusinessAreasPanel";
 import { Alerta, DialogoConfirmar, EtiquetaEstado, Modal, Paginacion } from "../components/Comunes";
 import { ETIQUETAS_ROLES, type AreaUsuario, type RespuestaPaginada } from "../types";
 import { hasPermissionForRoleIds } from "../permissionAccess";
@@ -27,6 +27,7 @@ type Usuario = {
   email: string;
   roles: string[];
   area?: AreaUsuario | null;
+  businessAreas?: BusinessArea[];
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -39,6 +40,28 @@ const ETIQUETAS_AREA: Record<AreaUsuario, string> = {
   administrative: "Administrativo",
   sales: "Ventas",
 };
+
+const ETIQUETAS_ROLES_ADICIONALES = new Map([
+  ["whats_new_support", "Asesor de Soporte · Qué hay de nuevo"],
+  ["whats_new_developer", "Desarrollador · Qué hay de nuevo"],
+  ["whats_new_reader", "Consulta · Qué hay de nuevo"],
+  ["audit_viewer", "Consulta de Auditoría"],
+  ["client_operations_manager", "Gestor Operativo de Clientes"],
+]);
+
+function nombreRol(id: string, roles: RoleDefinition[]): string {
+  const name = roles.find((role) => role.id === id)?.name?.trim();
+  return (name && name !== id ? name : undefined) ?? ETIQUETAS_ROLES_ADICIONALES.get(id)
+    ?? (Object.prototype.hasOwnProperty.call(ETIQUETAS_ROLES, id) ? ETIQUETAS_ROLES[id] : "Rol sin nombre");
+}
+
+function areasVisibles(user: Usuario): string {
+  const areas = user.businessAreas;
+  if (WHATS_NEW_ENABLED && areas) {
+    return BUSINESS_AREAS.filter(([code]) => areas.includes(code)).map(([, label]) => label).join(", ") || "Sin asignar";
+  }
+  return user.area ? ETIQUETAS_AREA[user.area] : "Sin asignar";
+}
 
 const VISIBILIDAD_TAREAS: Array<{ valor: TaskVisibilityLevel; etiqueta: string }> = [
   { valor: "none", etiqueta: "Sin acceso" },
@@ -172,8 +195,8 @@ export default function UsuariosPage() {
                 <tr key={u.id}>
                   <td>{u.displayName}</td>
                   <td>{u.email}</td>
-                  <td>{u.area ? ETIQUETAS_AREA[u.area] : "Sin asignar"}</td>
-                  <td>{u.roles.map((r) => ETIQUETAS_ROLES[r] ?? r).join(", ")}</td>
+                  <td>{areasVisibles(u)}</td>
+                  <td>{u.roles.map((r) => nombreRol(r, rolesDefinidos)).join(", ")}</td>
                   <td><EtiquetaEstado estado={u.active ? "active" : "inactive"} /></td>
                   <td className="acciones-tabla">
                     {puedeEditarUsuarios && <button onClick={() => setEditando(u)}>Editar</button>}
@@ -208,9 +231,8 @@ export default function UsuariosPage() {
             {rolesDefinidos.map((rol) => (
               <tr key={rol.id}>
                 <td>
-                  <strong>{rol.name}</strong>
-                  <br />
-                  <small>{rol.id}{rol.protected ? " · protegido" : rol.system ? " · sistema" : ""}</small>
+                  <strong>{nombreRol(rol.id, rolesDefinidos)}</strong>
+                  {(rol.protected || rol.system) && <><br /><small>{rol.protected ? "Protegido" : "Sistema"}</small></>}
                 </td>
                 <td>{resumenPermisos(rol.permissions)}</td>
                 <td>{resumenVisibilidadTareas(rol.taskVisibility)}</td>
@@ -218,7 +240,7 @@ export default function UsuariosPage() {
                 <td className="acciones-tabla">
                   {puedeEditarRoles && <button onClick={() => setRolEditando(rol)}>Editar</button>}
                   {puedeEliminarRoles && !rol.system && (
-                    <button type="button" className="peligro" title={`Eliminar rol ${rol.name}`} aria-label={`Eliminar rol ${rol.name}`} onClick={() => setRolAEliminar(rol)}>
+                    <button type="button" className="peligro" title={`Eliminar rol ${nombreRol(rol.id, rolesDefinidos)}`} aria-label={`Eliminar rol ${nombreRol(rol.id, rolesDefinidos)}`} onClick={() => setRolAEliminar(rol)}>
                       <Trash2 size={16} aria-hidden="true" />
                     </button>
                   )}
@@ -233,8 +255,12 @@ export default function UsuariosPage() {
         <Modal titulo={`Áreas de ${areasUsuario.displayName}`} abierto onCerrar={() => setAreasSeleccion(null)}>
           <UserBusinessAreasPanel key={`${areasActorScope}:${areasUsuario.id}`} actorScope={areasActorScope}
             userId={areasUsuario.id} canEdit={puedeEditarUsuarios}
-            onSaved={() => setAreasSeleccion((previa) =>
-              previa?.actorScope === areasActorScope && previa.usuario.id === areasUsuario.id ? null : previa)} />
+            onSaved={(businessAreas) => {
+              const update = (items: Usuario[]) => items.map((u) => u.id === areasUsuario.id ? { ...u, businessAreas } : u);
+              qc.setQueriesData<RespuestaPaginada<Usuario> | Usuario[]>({ queryKey: ["usuarios", "pagina"] }, (data) =>
+                Array.isArray(data) ? update(data) : data ? { ...data, items: update(data.items) } : data);
+              setAreasSeleccion((previa) => previa?.actorScope === areasActorScope && previa.usuario.id === areasUsuario.id ? null : previa);
+            }} />
         </Modal>
       )}
       <Modal titulo="Nuevo usuario" abierto={modalAbierto} onCerrar={() => setModalAbierto(false)}>
@@ -246,12 +272,12 @@ export default function UsuariosPage() {
       <Modal titulo="Nuevo rol" abierto={modalRolAbierto} onCerrar={() => setModalRolAbierto(false)} className="modal-rol">
         <FormularioRol onSubmit={(v) => crearRol.mutate(v)} cargando={crearRol.isPending} />
       </Modal>
-      <Modal titulo={`Editar rol ${rolEditando?.name ?? ""}`} abierto={!!rolEditando} onCerrar={() => setRolEditando(null)} className="modal-rol">
+      <Modal titulo={`Editar rol ${rolEditando ? nombreRol(rolEditando.id, rolesDefinidos) : ""}`} abierto={!!rolEditando} onCerrar={() => setRolEditando(null)} className="modal-rol">
         {rolEditando && <FormularioRol inicial={rolEditando} onSubmit={(v) => actualizarRol.mutate({ id: rolEditando.id, body: v })} cargando={actualizarRol.isPending} />}
       </Modal>
       <DialogoConfirmar
         abierto={!!rolAEliminar}
-        titulo={`Eliminar rol ${rolAEliminar?.name ?? ""}`}
+        titulo={`Eliminar rol ${rolAEliminar ? nombreRol(rolAEliminar.id, rolesDefinidos) : ""}`}
         mensaje="Este rol solo se puede eliminar cuando no está asignado a usuarios, programaciones activas ni tareas abiertas."
         textoConfirmar="Eliminar rol"
         variante="peligro"
@@ -310,7 +336,7 @@ function FormularioCrear({ rolesDisponibles, onSubmit, cargando }: { rolesDispon
         {rolesDisponibles.map((r) => (
           <label key={r.id} style={{ display: "flex", fontWeight: 400, alignItems: "center" }}>
             <input type="checkbox" style={{ width: "auto", marginRight: 6 }} checked={roles.includes(r.id)} onChange={() => alternar(r.id)} />
-            {r.name}
+            {nombreRol(r.id, rolesDisponibles)}
           </label>
         ))}
       </div>
@@ -353,7 +379,7 @@ function FormularioEditar({ inicial, rolesDisponibles, onSubmit, cargando }: { i
         {rolesDisponibles.map((r) => (
           <label key={r.id} style={{ display: "flex", fontWeight: 400, alignItems: "center" }}>
             <input type="checkbox" style={{ width: "auto", marginRight: 6 }} checked={roles.includes(r.id)} onChange={() => alternar(r.id)} />
-            {r.name}
+            {nombreRol(r.id, rolesDisponibles)}
           </label>
         ))}
       </div>

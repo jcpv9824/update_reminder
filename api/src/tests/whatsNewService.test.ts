@@ -183,9 +183,14 @@ describe("Qué hay de nuevo service contracts", () => {
     expect(Object.keys(result).sort()).toEqual(["body", "category", "publicId", "releaseMonth", "summary", "title", "whereToFind"]);
     expect(JSON.stringify(result)).not.toContain("PRIVATE");
   });
+  it("explains the empty private preview without a title-only document", () => {
+    expect(renderReport([])).toContain("No hay entradas con resultado de prueba para estos filtros.");
+    expect(renderReport([])).toContain("Las entradas sin probar o en pruebas no se incluyen.");
+  });
   it("escapes hostile report text instead of rendering user HTML", () => {
     const input = { number: "<script>", primaryRoute: "<img src=x>", developer: { displayName: "<iframe>" }, participants: [], requiredActions: [], findings: [], rounds: [], log: [], whatChanged: null };
     const html = renderReport([input as any]);
+    expect(html).not.toContain("No hay entradas con resultado de prueba");
     expect(html).not.toContain("<script>"); expect(html).not.toContain("<iframe>"); expect(html).toContain("&lt;script&gt;");
   });
   it.each(["rediseno", "mejora"])("labels %s and every selected system for new report snapshots only", type => {

@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
+import "./UserBusinessAreasPanel.css";
 
-const AREAS = [
+export const BUSINESS_AREAS = [
   ["soporte", "Soporte"], ["desarrollo", "Desarrollo"],
-  ["ventas", "Ventas"], ["administrativa", "Administrativa"],
+  ["ventas", "Ventas"], ["administrativa", "Administrativo"],
 ] as const;
-type Area = (typeof AREAS)[number][0];
+export type BusinessArea = (typeof BUSINESS_AREAS)[number][0];
+type Area = BusinessArea;
 type AreasResponse = { areas: Area[]; etag: string };
 
 /** Classification only: this form never changes roles, permissions or active state. */
 export default function UserBusinessAreasPanel({ actorScope, userId, canEdit, onSaved }: {
-  actorScope: string; userId: string; canEdit: boolean; onSaved: () => void;
+  actorScope: string; userId: string; canEdit: boolean; onSaved: (areas: BusinessArea[]) => void;
 }) {
   const client = useQueryClient();
   const mounted = useRef(true);
@@ -38,7 +40,10 @@ export default function UserBusinessAreasPanel({ actorScope, userId, canEdit, on
       void client.invalidateQueries({ queryKey: ["whats-new"] });
       if (mounted.current) {
         client.setQueryData(queryKey, result);
-        onSaved();
+        onSaved(result.areas);
+      } else {
+        // The save can finish after Escape or a backdrop click closed the dialog.
+        void client.invalidateQueries({ queryKey: ["usuarios", "pagina"] });
       }
     },
     onError: () => { if (mounted.current) setBlocked(true); },
@@ -64,13 +69,13 @@ export default function UserBusinessAreasPanel({ actorScope, userId, canEdit, on
   </div>;
   const disabled = !canEdit || mutation.isPending || query.isFetching;
   return <form onSubmit={save}>
-    <p className="texto-ayuda">Clasifica a la persona. Estas áreas no conceden roles ni permisos.</p>
-    <fieldset disabled={disabled}>
+    <p className="texto-ayuda">En Qué hay de nuevo, Desarrollo habilita la vista de desarrollador y Soporte la de asesor si la persona tiene los permisos requeridos. Cambiar las áreas no modifica sus roles ni permisos.</p>
+    <fieldset className="user-business-areas" disabled={disabled}>
       <legend>Áreas de la persona</legend>
-      {AREAS.map(([code, label]) => <label key={code}>
+      {BUSINESS_AREAS.map(([code, label]) => <label key={code}>
         <input type="checkbox" checked={selected.includes(code)} onChange={event => {
           setSelected(previous => event.target.checked ? [...previous, code] : previous.filter(value => value !== code));
-        }} /> {label}
+        }} /> <span>{label}</span>
       </label>)}
     </fieldset>
     {mutation.isError && <p className="alerta alerta-error" role="alert">

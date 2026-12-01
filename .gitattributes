@@ -55,3 +55,4 @@ migration/sql/083_whats_new_retention.sql text eol=lf
 migration/sql/084_catalog_sag_target_exact_domain.sql text eol=lf
 migration/sql/085_checklists.sql text eol=lf
 migration/sql/086_whats_new_editor_systems.sql text eol=lf
+migration/sql/087_whats_new_web_menu_action.sql text eol=lf

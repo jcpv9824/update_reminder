@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const apiMock = vi.hoisted(() => ({
@@ -141,6 +141,38 @@ describe("UsuariosPage", () => {
     authState.id = "admin";
     recargar();
     expect(screen.queryByRole("heading", { name: "Áreas de Laura Pérez" })).toBeNull();
+  });
+
+  it("muestra todas las áreas en la grilla y refleja las áreas guardadas por el modal", async () => {
+    moduleState.enabled = true;
+    const previous = apiMock.get.getMockImplementation()!;
+    apiMock.get.mockImplementation(async (path) => {
+      if (path?.endsWith("/business-areas")) return { areas: ["desarrollo", "soporte"], etag: '"version-1"' };
+      const response = await previous(path);
+      if (!path?.startsWith("/users?")) return response;
+      return { ...response, items: response.items.map((person: any) => ({ ...person, area: "sales", businessAreas: ["desarrollo", "soporte"] })) };
+    });
+    apiMock.put.mockResolvedValue({ areas: ["desarrollo", "soporte", "ventas"], etag: '"version-2"' });
+    renderPagina();
+    const row = await screen.findByRole("row", { name: /Laura Pérez/ });
+    expect(within(row).getByText("Soporte, Desarrollo")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Áreas de Laura Pérez" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Ventas" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar áreas" }));
+    expect(await within(row).findByText("Soporte, Desarrollo, Ventas")).toBeInTheDocument();
+  });
+
+  it("muestra los nombres de roles del catálogo y las etiquetas de roles incorporados", async () => {
+    const previous = apiMock.get.getMockImplementation()!;
+    apiMock.get.mockImplementation(async (path) => {
+      const response = await previous(path);
+      if (!path?.startsWith("/users?")) return response;
+      return { ...response, items: response.items.map((person: any) => ({ ...person, roles: ["roles_admin", "whats_new_support", "client_operations_manager", "audit_viewer"] })) };
+    });
+    renderPagina();
+    const row = await screen.findByRole("row", { name: /Laura Pérez/ });
+    expect(await within(row).findByText("Administrador de Roles, Asesor de Soporte · Qué hay de nuevo, Gestor Operativo de Clientes, Consulta de Auditoría")).toBeInTheDocument();
+    expect(row.textContent).not.toMatch(/roles_admin|whats_new_support|client_operations_manager|audit_viewer/);
   });
 
   it("no muestra estado ni controles de segundo factor", async () => {

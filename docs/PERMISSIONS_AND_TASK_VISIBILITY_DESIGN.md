@@ -188,6 +188,12 @@ permisos o elegibilidad para ejecutar tareas. Cualquier área puede tener el rol
 Super Administrador. Los usuarios existentes conservan el área sin asignar hasta
 que alguien autorizado edite su perfil.
 
+La grilla de usuarios muestra las áreas efectivas de **Qué hay de nuevo** cuando
+esa opción está habilitada: usa todas las áreas explícitas y recurre al área
+general solo si no hay áreas explícitas. Desarrollo y Soporte habilitan sus
+vistas en ese módulo únicamente en combinación con los permisos requeridos;
+cambiar la clasificación no concede ni modifica un rol o un permiso.
+
 `configuration.roles`
 
 - `view`

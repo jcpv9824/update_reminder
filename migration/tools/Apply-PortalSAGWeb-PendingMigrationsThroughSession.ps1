@@ -18,6 +18,8 @@ param(
   [switch]$AuthorizeChecklistsProduction,
   [switch]$WhatsNewEditorOnly,
   [switch]$AuthorizeWhatsNewEditorProduction,
+  [switch]$WhatsNewWebMenuActionOnly,
+  [switch]$AuthorizeWhatsNewWebMenuActionProduction,
 
   [switch]$IncludeCatalogOwnerPublisher,
 
@@ -32,6 +34,21 @@ param(
 )
 
 $ErrorActionPreference='Stop'
+if($WhatsNewWebMenuActionOnly){
+  $exclusiveOptions=@('Environment','SessionDirectory','WhatsNewWebMenuActionOnly','AuthorizeWhatsNewWebMenuActionProduction','Verbose','Debug','ErrorAction','ErrorVariable','WarningAction','WarningVariable','InformationAction','InformationVariable','OutVariable','OutBuffer','PipelineVariable','ProgressAction')
+  if(@($PSBoundParameters.Keys | Where-Object { $_ -notin $exclusiveOptions }).Count){
+    throw 'Use -WhatsNewWebMenuActionOnly without other migration flags to apply only 087.'
+  }
+  if(-not $PSBoundParameters.ContainsKey('Environment')){
+    throw 'Select an explicit -Environment for migration 087.'
+  }
+  if($Environment -eq 'production' -and -not $AuthorizeWhatsNewWebMenuActionProduction){
+    throw 'Migration 087 requires separate production authorization.'
+  }
+}
+if($AuthorizeWhatsNewWebMenuActionProduction -and (-not $WhatsNewWebMenuActionOnly -or $Environment -ne 'production')){
+  throw '-AuthorizeWhatsNewWebMenuActionProduction is only valid for production migration 087.'
+}
 if($WhatsNewEditorOnly -and ($IncludeWhatsNew -or $WhatsNewOnly -or $WhatsNewRetentionOnly -or
     $AuthorizeRetentionProduction -or $CatalogSagExactDomainOnly -or $AuthorizeCatalogSagExactDomainProduction -or
     $ChecklistsOnly -or $AuthorizeChecklistsProduction -or $IncludeCatalog -or $IncludeCatalogOwnerPublisher -or
@@ -154,6 +171,78 @@ foreach($line in Get-Content -LiteralPath $manifestPath){
   if($line -match '^([a-fA-F0-9]{64})\s{2}(.+\.sql)$'){
     $manifest[$Matches[2]]=$Matches[1].ToLowerInvariant()
   }
+}
+
+if($WhatsNewWebMenuActionOnly){
+  $name='087_whats_new_web_menu_action.sql'
+  $path=Join-Path $sqlDirectory $name
+  if(-not (Test-Path -LiteralPath $path -PathType Leaf) -or -not $manifest.ContainsKey($name)){
+    throw 'Missing script or checksum for migration 087. Nothing was written.'
+  }
+  $bytes=[IO.File]::ReadAllBytes($path)
+  $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+  if($hash -cne $manifest[$name]){
+    throw 'Migration 087 checksum mismatch. Nothing was written.'
+  }
+  $predecessor='061_whats_new_configuration_and_permissions.sql'
+  $preflight=Invoke-SessionSql -Mode read -TimeoutSeconds 120 -MaxRows 1 -Sql @"
+IF DB_NAME()<>N'$expectedDatabase'
+  THROW 53606,N'Migration 087 reached an unexpected database.',1;
+SELECT CONVERT(varchar(64),script_sha256,2) AS script_sha256
+FROM migration.schema_migrations WHERE migration_version='061' AND succeeded=1;
+"@
+  $row=$preflight.resultSets[0].rows | Select-Object -First 1
+  if(-not $row -or -not $manifest.ContainsKey($predecessor) -or ([string]$row.script_sha256).ToLowerInvariant() -cne $manifest[$predecessor]){
+    throw 'Migration 087 requires the exact applied migration 061. Nothing was written.'
+  }
+  $history=Invoke-SessionSql -Mode read -TimeoutSeconds 120 -MaxRows 1 -Sql @"
+IF DB_NAME()<>N'$expectedDatabase'
+  THROW 53606,N'Migration 087 reached an unexpected database.',1;
+SELECT CONVERT(varchar(64),script_sha256,2) AS script_sha256,succeeded
+FROM migration.schema_migrations WHERE migration_version='087';
+"@
+  $row=$history.resultSets[0].rows | Select-Object -First 1
+  if($row -and (([string]$row.script_sha256).ToLowerInvariant() -cne $hash -or $row.succeeded -ne $true)){
+    throw 'Migration 087 history conflicts with the reviewed script. Nothing was written.'
+  }
+  if(-not $row){
+    if($Environment -eq 'production'){
+      & (Join-Path $PSScriptRoot 'Assert-PortalSAGWeb-RecentProductionBackup.ps1') -SessionDirectory $SessionDirectory
+    }
+    $webMenuSql=[Text.Encoding]::UTF8.GetString($bytes).Replace("'","''")
+    $null=Invoke-SessionSql -Mode write -TimeoutSeconds 120 -MaxRows 1 -Sql @"
+IF DB_NAME()<>N'$expectedDatabase'
+  THROW 53606,N'Migration 087 reached an unexpected database.',1;
+IF @@TRANCOUNT<>0
+  THROW 53604,N'Migration 087 requires a dedicated session.',1;
+SET XACT_ABORT ON;
+BEGIN TRY
+  BEGIN TRANSACTION;
+  EXEC sys.sp_executesql N'$webMenuSql';
+  IF EXISTS(SELECT 1 FROM migration.schema_migrations WHERE migration_version='087')
+    THROW 53605,N'Migration history changed concurrently; retry the reviewed runner.',1;
+  INSERT migration.schema_migrations(migration_version,script_name,script_sha256,duration_ms,succeeded)
+    VALUES ('087',N'$name',0x$hash,0,1);
+  COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+  IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+  THROW;
+END CATCH;
+"@
+  }
+  $ok=Invoke-SessionSql -Mode read -TimeoutSeconds 120 -MaxRows 1 -Sql @"
+IF DB_NAME()<>N'$expectedDatabase'
+  THROW 53606,N'Migration 087 reached an unexpected database.',1;
+SELECT CAST(CASE WHEN
+  EXISTS(SELECT 1 FROM migration.schema_migrations WHERE migration_version='087' AND script_sha256=0x$hash AND succeeded=1)
+  AND EXISTS(SELECT 1 FROM whats_new.action_catalog
+    WHERE code='correr_menu_web' OR label=N'Correr la última versión del menú web')
+  THEN 1 ELSE 0 END AS bit) AS whats_new_web_menu_ready;
+"@
+  if($ok.resultSets[0].rows[0].whats_new_web_menu_ready -ne $true){throw 'Migration 087 post-verification failed.'}
+  Write-Host "$expectedDatabase migration 087 is applied and verified." -ForegroundColor Green
+  return
 }
 
 if($WhatsNewEditorOnly){
