@@ -380,8 +380,6 @@ function fieldRequirements(form: LiveDraftForm, clientLabel: string | null, save
     return !saved?.routes.some(original => original.via === "texto" && normalized(routeDtoText(original)) === normalized(rutaTexto(route)));
   }) && !missing.includes("rutas")) missing.push("rutas: elige una vía de SAG Web");
   if (docVacio(form.queCambio)) missing.push("qué cambió");
-  if (!form.acciones.length) missing.push("acción requerida");
-  else if (form.acciones.some(a => docVacio(a.texto))) missing.push("detalle de las acciones");
   if (form.tipo === "nuevo" && !clientLabel) missing.push("cliente del ERP");
   return missing;
 }
@@ -553,8 +551,8 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
           <p className="texto-ayuda">Explica qué cambió y en qué caso se nota. No incluyas claves ni otros datos sensibles.</p>
           <EditorEnriquecido valor={form.queCambio} onChange={queCambio => update({ queCambio })} etiquetaId="live-what" perfil="medio" soloLectura={formLocked} archivosPrivados imagenesEnLinea cargarArchivo={me.storageAvailable ? (file, kind) => upload(file, kind, "que_cambio") : undefined} />
         </section>
-        <fieldset className="qhdn-fieldset" disabled={formLocked}><legend>5. Acción requerida *</legend>
-          <p className="texto-ayuda">Marca las acciones y describe en cada una lo que debe hacer Soporte.</p>
+        <fieldset className="qhdn-fieldset" disabled={formLocked}><legend>5. Acción requerida</legend>
+          <p className="texto-ayuda">Si Soporte debe realizar alguna acción, márcala. Puedes agregar un detalle si hace falta.</p>
           {actions.isPending && <Loading />}<Feedback error={actions.error} />
           {actions.data?.map(a => <div key={a.code} className="qhdn-accion-desarrollador"><label className="qhdn-check"><input type="checkbox" checked={form.acciones.some(v => v.accionId === a.code)} onChange={e => update({ acciones: e.target.checked ? [...form.acciones, { accionId: a.code, nombre: a.label, texto: null }] : form.acciones.filter(v => v.accionId !== a.code) })} />{a.label}</label>
             {form.acciones.some(v => v.accionId === a.code) && <EditorEnriquecido valor={form.acciones.find(v => v.accionId === a.code)!.texto} onChange={texto => update({ acciones: form.acciones.map(v => v.accionId === a.code ? { ...v, texto } : v) })} tamano="compacto" ariaLabel={`Detalle de ${a.label}`} perfil="compacto" soloLectura={formLocked} />}</div>)}
@@ -562,7 +560,7 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
         {form.tipo === "nuevo" && <fieldset className="qhdn-fieldset qhdn-nuevo-desarrollador" disabled={correction || formLocked}><legend>Solo para desarrollos nuevos</legend>
           <div className="qhdn-pares-desarrollador">
             <ErpClientCombobox name={clientLabel} readOnly={correction} scope={key} lookup={whatsNewApi.lookupErpClients} onSelect={clientSelection => update({ clientSelection })} />
-            <div><label><span aria-hidden="true">7. </span>Asesor a cargo de las pruebas iniciales (opcional)<select value={form.asesorInicialId} onChange={e => update({ asesorInicialId: e.target.value })}><option value="">Sin asesor asignado</option>{support.data?.filter(u => u.id !== me.user.id && u.active !== false).map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}</select></label><Feedback error={support.error} /></div>
+            <div><label><span aria-hidden="true">7. </span>Asesor a cargo de las pruebas iniciales<select value={form.asesorInicialId} onChange={e => update({ asesorInicialId: e.target.value })}><option value="">Sin asesor asignado</option>{support.data?.filter(u => u.id !== me.user.id && u.active !== false).map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}</select></label><Feedback error={support.error} /></div>
             <ReferenceFields group="reglasNegocio" value={form.reglasNegocio} onChange={reglasNegocio => update({ reglasNegocio })} onUpload={me.storageAvailable && !uploading ? () => rulesInput.current?.click() : undefined} />
             <ReferenceFields group="videos" value={form.videos} onChange={videos => update({ videos })} onUpload={me.storageAvailable && !uploading ? () => videoInput.current?.click() : undefined} />
           </div>
@@ -739,7 +737,7 @@ function EntryContent({ me, entry: e, developerView, returnTo, onDirtyChange }: 
       {e.attachments.length > 0 && <section><h3>Referencias internas</h3><ul>{e.attachments.map((a,i) => <li key={i}>{a.group === "video" ? "Video" : "Reglas de negocio"}: {a.kind === "archivo" ? <BotonDescargaPrivada id={a.fileId} name={a.name || "Archivo adjunto"} /> : /^https:\/\//i.test(a.url) ? <a href={a.url} target="_blank" rel="noopener noreferrer">{a.label || a.url}</a> : "Enlace no disponible"}</li>)}</ul></section>}
     </section><aside className="qhdn-panel-lateral">
       {!developerView && (round || progress.stale) && <section className="tarjeta qhdn-asesor-progreso"><h3>Avance de pruebas</h3>
-        <progress max={progress.current.items.length || 1} value={progress.current.items.filter(item => item.checked).length} aria-label="Avance del checklist" />
+        {progress.current.items.length > 0 ? <progress max={progress.current.items.length} value={progress.current.items.filter(item => item.checked).length} aria-label="Avance del checklist" /> : <p>Esta entrada no tiene acciones en el checklist.</p>}
         {round?.checklist.map(item => <label className="qhdn-check" key={item.itemNo}><input type="checkbox" checked={progress.current.items.find(value => value.itemNo === item.itemNo)?.checked ?? item.checked} disabled={!mine || !mayTest || progress.stale || op.isPending} onChange={event => {
           const checked = event.target.checked;
           editProgress(current => ({ ...current, items: current.items.map(value => value.itemNo === item.itemNo ? { ...value, checked } : value) }));
@@ -750,7 +748,7 @@ function EntryContent({ me, entry: e, developerView, returnTo, onDirtyChange }: 
           {progress.stale && <p role="alert">La ronda cambió en otra sesión. El avance local se conserva; copia lo necesario antes de recargar.</p>}
           <p role="status" className="texto-ayuda">{progressWrite.isPending ? "Guardando avance…" : progressDirty ? "Avance sin guardar." : feedback}</p>
           <button type="button" className="primario" disabled={!mine || !mayTest || !progressDirty || progress.stale || blocking} onClick={saveProgress}>Guardar avance</button>
-          <p className="texto-ayuda">Completa y guarda el checklist para aprobar. Guarda o limpia los borradores antes de cerrar la prueba.</p>
+          <p className="texto-ayuda">{progress.current.items.length > 0 && "Completa y guarda el checklist para aprobar. "}Guarda o limpia los borradores antes de cerrar la prueba.</p>
         </>}
       </section>}
       {!developerView && <ClientText key={clientEditorVersion} entry={e} editable={mayEditClientText} mayToggle={mayToggle} globalPublic={me.publicEnabled} onDirtyChange={setClientDirty} busy={blocking} />}

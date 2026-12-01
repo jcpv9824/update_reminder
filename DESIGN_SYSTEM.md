@@ -105,7 +105,8 @@ visible focus.
 ### Forms
 
 - Bind every visible label with `htmlFor`/`id`.
-- Mark required fields consistently and validate on the API as well as the UI.
+- Use a trailing asterisk (`*`) as the only visible required-field marker. Do not add “(obligatorio)” or “(opcional)” to a field label or group title; optional fields have no marker. Keep accessible required semantics and validate required fields in both the API and UI.
+- An optional group or field does not block submission when left blank. Selecting an option does not make its optional description mandatory.
 - Show actionable inline feedback without exposing technical internals.
 - Preserve typed API models; do not submit arbitrary unvalidated objects.
 - Reuse `SelectorBuscable` for searchable selections, improving its keyboard

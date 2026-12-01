@@ -183,7 +183,7 @@ type DraftIn = {                                  // PUT draft y cuerpo opcional
   attachments?: ({ group: "reglas_negocio" | "video"; kind: "archivo"; fileId: string }
                | { group: "reglas_negocio" | "video"; kind: "enlace"; url: string; label?: string })[]; // máx. 10 por grupo
 };
-type CorrectIn = { whatChanged: RichDoc; requiredActions: { actionCode: string; detail: RichDoc }[]; correctionNote: RichDoc };
+type CorrectIn = { whatChanged: RichDoc; requiredActions: { actionCode: string; detail: RichDoc | null }[]; correctionNote: RichDoc };
 ```
 
 **Reglas del servidor:**
@@ -197,8 +197,8 @@ type CorrectIn = { whatChanged: RichDoc; requiredActions: { actionCode: string; 
 - **Al publicar**, además de los campos obligatorios de `03` §5:
   - el nivel 1 debe corresponder al sistema;
   - el último nivel debe ser `opcion` y los intermedios `submenu`;
-  - las acciones deben tener detalle no vacío;
-  - en Nuevo, el asesor debe estar activo y tener el área Soporte (QA-05);
+  - se acepta una lista de acciones vacía o acciones marcadas con detalle vacío; lo mismo al corregir;
+  - en Nuevo, si se asigna un asesor, debe estar activo y tener el área Soporte;
   - se toma la copia del nombre de cada acción (QA-18);
   - el autor y el editor entran en `entry_contributors`.
 - **Corregir** ignora cualquier campo distinto de los de `CorrectIn`: zod `strict()` responde 400 si llegan otros campos (QN-EST-14). La nota de corrección es obligatoria (QN-EST-13).

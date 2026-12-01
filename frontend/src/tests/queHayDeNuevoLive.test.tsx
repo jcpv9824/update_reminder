@@ -345,6 +345,18 @@ describe("Qué hay de nuevo · API real", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Confirmar aprobación" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith("/whats-new/entries/test-entry/mark-tested", { publishToClients: false }, { headers: { "If-Match": '"v1"', "Idempotency-Key": expect.any(String) } }));
   });
+  it("permite a Soporte aprobar en privado cuando no hay acciones en el checklist", async () => {
+    let entry = { ...advisorEntry, requiredActions: [], rounds: [{ ...testRound, checklist: [] }] };
+    get.mockImplementation(async path => path === "/whats-new/me" ? advisor : entry);
+    vi.mocked(api.post).mockImplementation(async () => { entry = { ...entry, status: "probado", rounds: [] }; return entry; });
+    mount(<LiveWhatsNewPage />, "/actualizaciones/que-hay-de-nuevo/test-entry", "/actualizaciones/que-hay-de-nuevo/*");
+    expect(await screen.findByText("Esta entrada no tiene acciones en el checklist.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Aprobar" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Aprobar entrada" }));
+    fireEvent.click(dialog.getByRole("radio", { name: "No, mantener privada" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirmar aprobación" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/whats-new/entries/test-entry/mark-tested", { publishToClients: false }, expect.anything()));
+  });
   it("un asesor autorizado puede aprobar con texto público guardado y luego ocultar mediante la versión de entrada", async () => {
     const privileged = { ...advisor, publicEnabled: false, permissions: [...advisor.permissions, "updates.whats_new.publish_client"] };
     const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Explicación publicada" }] }] };

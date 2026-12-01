@@ -147,8 +147,8 @@ Formato de cada fila: **ID · Precondición · Pasos o entrada · Resultado espe
 | QN-DEV-09 | Igual sin tipo | Publicar | 400 con error de campo `tipo` | Salida de prueba | API, UI |
 | QN-DEV-10 | Sin ruta | Publicar | 400 «Se requiere al menos una ruta» | Salida de prueba | API, UI |
 | QN-DEV-11 | Qué cambió vacío, solo espacios, o solo un párrafo vacío `{"type":"doc","content":[{"type":"paragraph"}]}` | Publicar | 400; un documento sin texto ni imagen cuenta como vacío | Salida de prueba | U, API |
-| QN-DEV-12 | Ninguna acción requerida marcada | Publicar | 400 «Marca al menos una acción» | Salida de prueba | API, UI |
-| QN-DEV-13 | Acción «Otro» marcada con editor vacío | Publicar | 400 en el editor de esa acción; las demás acciones no se marcan en error | Salida de prueba | UI, API |
+| QN-DEV-12 | Ninguna acción marcada o una acción marcada sin descripción | Publicar | Permite publicar si el resto de campos obligatorios está completo. Soporte puede aprobar una entrada sin checklist. | Salida de prueba | API, UI |
+| QN-DEV-13 | Acción «Otro» marcada con editor vacío | Publicar | Permite publicar y conserva la acción «Otro» con detalle vacío | Salida de prueba | UI, API |
 | QN-DEV-14 | Acción desmarcada después de escribir su texto | Guardar y publicar | El texto de la acción desmarcada no se publica ni se guarda como acción | Salida de prueba | UI, API |
 | QN-DEV-15 | Tipo Nuevo sin cliente | Publicar | 400 en cliente (ver QA-01, contradicción con H-02) | Salida de prueba | API |
 | QN-DEV-16 | Tipo Nuevo sin asesor a cargo | Publicar | 400 o aceptado según QA-05; el resultado queda fijado en `04` | Salida de prueba | API |

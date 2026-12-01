@@ -7,14 +7,17 @@ import type { WhatsNewActor } from "./whatsNewAccess";
 export type Db = sql.ConnectionPool | sql.Transaction;
 export type Params = Record<string, string | number | boolean | Buffer | Date | null>;
 // Values are always parameters. SQL identifiers in this module are fixed code.
-export async function query<T = Record<string, any>>(db: Db, statement: string, values: Params = {}): Promise<T[]> {
+function requestFor(db: Db, values: Params) {
   const request = db instanceof sql.Transaction ? new sql.Request(db) : new sql.Request(db);
   for (const [key, value] of Object.entries(values)) {
     const type = Buffer.isBuffer(value) ? sql.VarBinary(sql.MAX) : value instanceof Date ? sql.DateTime2(3)
       : typeof value === "boolean" ? sql.Bit : typeof value === "number" ? sql.BigInt : sql.NVarChar(sql.MAX);
     request.input(key, type, value);
   }
-  return (await request.query<T>(statement)).recordset;
+  return request;
+}
+export async function query<T = Record<string, any>>(db: Db, statement: string, values: Params = {}): Promise<T[]> {
+  return (await requestFor(db, values).query<T>(statement)).recordset;
 }
 export const etag = (value: Buffer): string => `"${value.toString("base64")}"`;
 export function requireEtag(expected: string | null, actual: string): void {
@@ -90,15 +93,51 @@ export async function readWhatsNewMediaStates(db: Db, key: number, actorId: stri
   return new Map(rows.map((row) => [row.fileId, row]));
 }
 
-export async function readEntry(db: Db, id: string, lock = false, load: typeof query = query) {
-  const [row] = await load(db, `SELECT e.*,${systemsProjectionSql} systems_json,d.source_id developer_id,d.display_name developer_name,t.source_id initial_tester_id,t.display_name initial_assignee_name
+export async function readEntry(db: Db, id: string, lock = false, load?: typeof query) {
+  const [row] = await (load ?? query)(db, `SELECT e.*,${systemsProjectionSql} systems_json,d.source_id developer_id,d.display_name developer_name,t.source_id initial_tester_id,t.display_name initial_assignee_name
     FROM whats_new.entries e ${lock ? "WITH (UPDLOCK,HOLDLOCK)" : ""}
     JOIN security.users d ON d.user_key=e.developer_user_key
     LEFT JOIN security.users t ON t.user_key=e.initial_tester_user_key WHERE e.source_id=@id;`, { id });
   if (!row) return null;
   const p = { key: Number(row.entry_key) };
-  const levels = await load(db, `SELECT r.entry_key,r.route_no,r.via_code,r.via_text,l.level_no,l.level_kind,l.label FROM whats_new.entry_routes r
-    JOIN whats_new.entry_route_levels l ON l.entry_route_key=r.entry_route_key WHERE r.entry_key=@key ORDER BY r.route_no,l.level_no;`, p);
+  const statements = [
+    `SELECT r.entry_key,r.route_no,r.via_code,r.via_text,l.level_no,l.level_kind,l.label FROM whats_new.entry_routes r
+    JOIN whats_new.entry_route_levels l ON l.entry_route_key=r.entry_route_key WHERE r.entry_key=@key ORDER BY r.route_no,l.level_no;`,
+    `SELECT a.entry_key,c.code,a.label_snapshot label,a.detail_json FROM whats_new.entry_required_actions a
+    JOIN whats_new.action_catalog c ON c.action_catalog_key=a.action_catalog_key WHERE a.entry_key=@key ORDER BY a.ordinal;`,
+    `SELECT a.*,CONVERT(varchar(36),f.public_id) file_id,f.original_name file_name FROM whats_new.entry_attachments a
+    LEFT JOIN whats_new.entry_files f ON f.entry_file_key=a.entry_file_key WHERE a.entry_key=@key ORDER BY a.attachment_group,a.ordinal;`,
+    `SELECT r.*,u.source_id holder_id,u.display_name holder_name FROM whats_new.test_rounds r
+    JOIN security.users u ON u.user_key=r.holder_user_key WHERE r.entry_key=@key ORDER BY r.round_no;`,
+    `SELECT r.entry_key,c.*,r.source_id round_id FROM whats_new.round_checklist_items c
+    JOIN whats_new.test_rounds r ON r.round_key=c.round_key WHERE r.entry_key=@key ORDER BY r.round_no,c.item_no;`,
+    `SELECT n.*,r.source_id round_id,u.source_id created_by_id FROM whats_new.round_notes n
+    JOIN whats_new.test_rounds r ON r.round_key=n.round_key JOIN security.users u ON u.user_key=n.created_by_user_key
+    WHERE n.entry_key=@key ORDER BY n.created_at,n.round_note_key;`,
+    `SELECT f.*,r.round_no,u.source_id created_by_id,a.reason_text annul_reason,a.annulled_at
+    FROM whats_new.findings f JOIN whats_new.test_rounds r ON r.round_key=f.round_key
+    JOIN security.users u ON u.user_key=f.created_by_user_key LEFT JOIN whats_new.finding_annulments a ON a.finding_key=f.finding_key
+    WHERE f.entry_key=@key ORDER BY f.finding_no;`,
+    `SELECT c.entry_key,u.source_id id FROM whats_new.entry_contributors c JOIN security.users u ON u.user_key=c.user_key WHERE c.entry_key=@key;`,
+    `SELECT p.entry_key,u.source_id id,u.display_name displayName,p.participant_role role FROM whats_new.entry_participants p
+    JOIN security.users u ON u.user_key=p.user_key WHERE p.entry_key=@key ORDER BY p.first_at,u.source_id;`,
+    `SELECT l.*,u.source_id by_id FROM whats_new.entry_log l JOIN security.users u ON u.user_key=l.occurred_by_user_key
+    WHERE l.entry_key=@key ORDER BY l.log_no;`,
+    "SELECT * FROM whats_new.entry_client_texts WHERE entry_key=@key;",
+    `SELECT entry_key,revision_no,revision_kind,what_changed_json,required_actions_json,routes_json,correction_note_json,published_at,on_behalf
+    FROM whats_new.entry_revisions WHERE entry_key=@key ORDER BY revision_no;`,
+  ];
+  // Keep header lookup/lock and projection unchanged. Send the fixed child
+  // selects together on the same connection/transaction, never in parallel.
+  let children: Record<string, any>[][];
+  if (load) {
+    children = [];
+    for (const statement of statements) children.push(await load(db, statement, p));
+  } else {
+    children = (await requestFor(db, p).query<Record<string, any>>(statements.join("\n"))).recordsets as Record<string, any>[][];
+  }
+  if (children.length !== statements.length) throw new Error("Unexpected Whats New entry result sets.");
+  const [levels, actionRows, attachmentRows, rounds, checklist, notes, findings, contributors, participants, logs, [ct], revisions] = children;
   const routes: EntryState["routes"] = [];
   for (const l of levels) {
     const index = Number(l.route_no) - 1;
@@ -106,32 +145,11 @@ export async function readEntry(db: Db, id: string, lock = false, load: typeof q
     if (l.level_kind === "submenu") routes[index].submenus.push(l.label);
     if (l.level_kind === "opcion") routes[index].option = l.label;
   }
-  const actions = (await load(db, `SELECT a.entry_key,c.code,a.label_snapshot label,a.detail_json FROM whats_new.entry_required_actions a
-    JOIN whats_new.action_catalog c ON c.action_catalog_key=a.action_catalog_key WHERE a.entry_key=@key ORDER BY a.ordinal;`, p))
+  const actions = actionRows
     .map((a) => ({ code: a.code as string, label: a.label as string, detail: parse(a.detail_json) }));
-  const attachments = (await load(db, `SELECT a.*,CONVERT(varchar(36),f.public_id) file_id,f.original_name file_name FROM whats_new.entry_attachments a
-    LEFT JOIN whats_new.entry_files f ON f.entry_file_key=a.entry_file_key WHERE a.entry_key=@key ORDER BY a.attachment_group,a.ordinal;`, p))
+  const attachments = attachmentRows
     .map((a) => a.item_kind === "archivo" ? { group: a.attachment_group, kind: "archivo" as const, fileId: a.file_id, name: a.file_name as string }
       : { group: a.attachment_group, kind: "enlace" as const, url: a.link_url, label: a.link_label });
-  const rounds = (await load(db, `SELECT r.*,u.source_id holder_id,u.display_name holder_name FROM whats_new.test_rounds r
-    JOIN security.users u ON u.user_key=r.holder_user_key WHERE r.entry_key=@key ORDER BY r.round_no;`, p));
-  const checklist = await load(db, `SELECT r.entry_key,c.*,r.source_id round_id FROM whats_new.round_checklist_items c
-    JOIN whats_new.test_rounds r ON r.round_key=c.round_key WHERE r.entry_key=@key ORDER BY r.round_no,c.item_no;`, p);
-  const notes = await load(db, `SELECT n.*,r.source_id round_id,u.source_id created_by_id FROM whats_new.round_notes n
-    JOIN whats_new.test_rounds r ON r.round_key=n.round_key JOIN security.users u ON u.user_key=n.created_by_user_key
-    WHERE n.entry_key=@key ORDER BY n.created_at,n.round_note_key;`, p);
-  const findings = await load(db, `SELECT f.*,r.round_no,u.source_id created_by_id,a.reason_text annul_reason,a.annulled_at
-    FROM whats_new.findings f JOIN whats_new.test_rounds r ON r.round_key=f.round_key
-    JOIN security.users u ON u.user_key=f.created_by_user_key LEFT JOIN whats_new.finding_annulments a ON a.finding_key=f.finding_key
-    WHERE f.entry_key=@key ORDER BY f.finding_no;`, p);
-  const contributors = await load(db, `SELECT c.entry_key,u.source_id id FROM whats_new.entry_contributors c JOIN security.users u ON u.user_key=c.user_key WHERE c.entry_key=@key;`, p);
-  const participants = await load(db, `SELECT p.entry_key,u.source_id id,u.display_name displayName,p.participant_role role FROM whats_new.entry_participants p
-    JOIN security.users u ON u.user_key=p.user_key WHERE p.entry_key=@key ORDER BY p.first_at,u.source_id;`, p);
-  const logs = await load(db, `SELECT l.*,u.source_id by_id FROM whats_new.entry_log l JOIN security.users u ON u.user_key=l.occurred_by_user_key
-    WHERE l.entry_key=@key ORDER BY l.log_no;`, p);
-  const [ct] = await load(db, "SELECT * FROM whats_new.entry_client_texts WHERE entry_key=@key;", p);
-  const revisions = await load(db, `SELECT entry_key,revision_no,revision_kind,what_changed_json,required_actions_json,routes_json,correction_note_json,published_at,on_behalf
-    FROM whats_new.entry_revisions WHERE entry_key=@key ORDER BY revision_no;`, p);
   const roundDtos = rounds.map((r) => ({ id: r.source_id as string, roundNo: Number(r.round_no), revisionNo: Number(r.revision_no), holderId: r.holder_id as string,
     holderName: r.holder_name as string, status: r.status as string, takenAt: iso(r.taken_at), closedAt: iso(r.closed_at), etag: etag(r.row_version),
     checklist: checklist.filter((c) => c.round_id === r.source_id).map((c) => ({ itemNo: Number(c.item_no), label: c.label_snapshot as string, checked: !!c.checked })),

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { access, assertMayTest, canDeleteEntry, requireDeveloper, requirePermission, requireTester, type WhatsNewActor } from "./whatsNewAccess";
 import {
@@ -166,7 +167,7 @@ export const CorrectInSchema = z.object({
   whatChanged: RichIn,
   editorLayoutVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   requiredActions: z.array(z.object({ actionCode: z.string().trim().min(2).max(40), detail: RichIn }).strict())
-    .min(1).max(LIMITS.actions),
+    .max(LIMITS.actions),
   correctionNote: RichIn,
 }).strict();
 export type CorrectIn = z.infer<typeof CorrectInSchema>;
@@ -259,7 +260,6 @@ function resolveActions(
   ctx: CommandContext,
   state: EntryState | null,
   input: Array<{ actionCode: string; detail: unknown }>,
-  requireDetail: boolean,
 ): ActionValue[] {
   const seen = new Set<string>();
   return input.map((item, index) => {
@@ -279,9 +279,6 @@ function resolveActions(
         detail = result.doc;
         detailText = result.plainText.slice(0, 4000);
       }
-    }
-    if (requireDetail && !detail) {
-      throw new WhatsNewError(422, "validacion_publicacion", "Faltan campos para publicar.", { fields: [`requiredActions[${index}].detail`] });
     }
     return { ordinal: index + 1, code: item.actionCode, label: existing?.label ?? catalog.label, detail, detailText };
   });
@@ -327,7 +324,7 @@ function promotionEffect(ctx: CommandContext, ids: readonly string[]): Effect[] 
 }
 
 /** Campos que faltan para publicar (se muestran como «Faltan campos» en el borrador). */
-export function missingFieldsForPublish(state: Pick<EntryState, "type" | "system" | "systems" | "routes" | "whatChanged" | "actions" | "initialTesterId" | "clientName">): string[] {
+export function missingFieldsForPublish(state: Pick<EntryState, "type" | "system" | "systems" | "routes" | "whatChanged" | "clientName">): string[] {
   const missing: string[] = [];
   if (!state.type) missing.push("type");
   if (!entrySystems(state).length) missing.push("systems");
@@ -339,10 +336,6 @@ export function missingFieldsForPublish(state: Pick<EntryState, "type" | "system
   }
   if (!routesOk) missing.push("routes");
   if (!state.whatChanged || validateRichDoc(state.whatChanged, "medio", RICH_LIMITS.jsonChars.que_cambio).isEmpty) missing.push("whatChanged");
-  if (state.actions.length === 0) missing.push("requiredActions");
-  state.actions.forEach((action, index) => {
-    if (!action.detail) missing.push(`requiredActions[${index}].detail`);
-  });
   if (state.type === "nuevo") {
     if (!state.clientName?.trim()) missing.push("clientId");
   }
@@ -388,8 +381,9 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
 
   if (input.type !== undefined) patch.type = type;
   if (input.systems !== undefined || input.system !== undefined) {
-    patch.system = systems[0] ?? null;
-    effects.push({ kind: "systems.replace", systems });
+    const changed = !isDeepStrictEqual(systems, previousSystems);
+    if (changed || (systems[0] ?? null) !== state.system) patch.system = systems[0] ?? null;
+    if (changed) effects.push({ kind: "systems.replace", systems });
   }
 
   const nuevoFields = input.clientName !== undefined || input.initialTesterId !== undefined || input.attachments !== undefined;
@@ -407,7 +401,7 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
       patch.clientName = null;
       patch.initialTesterId = null;
     }
-    if (state.attachments.length > 0 || input.attachments !== undefined) effects.push({ kind: "attachments.replace", attachments: [] });
+    if (state.attachments.length > 0) effects.push({ kind: "attachments.replace", attachments: [] });
   } else {
     if (input.clientName !== undefined) patch.clientName = input.clientName ? input.clientName : null;
     if (input.initialTesterId !== undefined) {
@@ -420,7 +414,7 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
     if (input.attachments !== undefined) {
       const attachments = validateAttachments(ctx, input.attachments);
       fileIds.push(...attachments.flatMap((item) => item.kind === "archivo" ? [item.fileId] : []));
-      effects.push({ kind: "attachments.replace", attachments });
+      if (attachments.length || state.attachments.length) effects.push({ kind: "attachments.replace", attachments });
     }
   }
 
@@ -443,9 +437,12 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
       }
     }
     routes = normalized.map(({ via, viaText, submenus, option }) => ({ via, ...(viaText !== undefined ? { viaText } : {}), submenus, option }));
-    effects.push({ kind: "routes.replace", routes: normalized });
-    patch.primaryRouteText = normalized[0]?.displayText ?? null;
-    patch.routeSearchText = routeSearchText(normalized);
+    // Compare the actual ordered labels; the deduplication hash also folds case/accents.
+    if (!isDeepStrictEqual(routes, state.routes)) {
+      effects.push({ kind: "routes.replace", routes: normalized });
+      patch.primaryRouteText = normalized[0]?.displayText ?? null;
+      patch.routeSearchText = routeSearchText(normalized);
+    }
   }
 
   let whatChanged = state.whatChanged;
@@ -463,19 +460,18 @@ export function decideSaveDraft(ctx: CommandContext, state: EntryState, input: D
     }
   }
 
-  let actions = state.actions;
   if (input.requiredActions !== undefined) {
-    const resolved = resolveActions(ctx, state, input.requiredActions, false);
-    actions = resolved.map(({ code, label, detail }) => ({ code, label, detail }));
-    effects.push({ kind: "actions.replace", actions: resolved });
+    const resolved = resolveActions(ctx, state, input.requiredActions);
+    if (!isDeepStrictEqual(resolved.map(({ code, label, detail }) => ({ code, label, detail })), state.actions)) {
+      effects.push({ kind: "actions.replace", actions: resolved });
+    }
   }
 
   effects.unshift(...promotionEffect(ctx, fileIds), { kind: "entry.patch", patch });
   if (shouldLog(state, "editar_borrador", ctx)) effects.push(log(state, "editar_borrador", null));
   const missingFields = missingFieldsForPublish({
-    type, system: systems[0] ?? null, systems, routes, whatChanged, actions,
+    type, system: systems[0] ?? null, systems, routes, whatChanged,
     clientName: patch.clientName !== undefined ? patch.clientName : (type === "nuevo" ? state.clientName : null),
-    initialTesterId: patch.initialTesterId !== undefined ? patch.initialTesterId : (type === "nuevo" ? state.initialTesterId : null),
   });
   return { effects, status: state.status, result: { missingFields, cleared } };
 }
@@ -563,7 +559,7 @@ export function decideCorrect(ctx: CommandContext, state: EntryState, input: Cor
   if (whatChanged.isEmpty) throw new WhatsNewError(422, "validacion_publicacion", "Faltan campos para publicar.", { fields: ["whatChanged"] });
   const note = validateDocWithFiles(ctx, input.correctionNote, "medio", "nota");
   if (note.isEmpty) throw new WhatsNewError(422, "validacion_publicacion", "Faltan campos para publicar.", { fields: ["correctionNote"] });
-  const actions = resolveActions(ctx, state, input.requiredActions, true);
+  const actions = resolveActions(ctx, state, input.requiredActions);
   const revisionNo = state.currentRevisionNo + 1;
   const action: LogAction = onBehalf ? "corregir_en_nombre" : "corregir";
   return {
@@ -756,7 +752,7 @@ export function decideMarkTested(ctx: CommandContext, state: EntryState, publish
   const to = nextStatus("marcar_probado", state.status);
   const done = round.checklist.filter((item) => item.checked).length;
   const total = round.checklist.length;
-  if (total === 0 || done < total) {
+  if (done < total || (total === 0 && state.actions.length > 0)) {
     throw new WhatsNewError(409, "checklist_incompleto", "Complete el checklist antes de marcar probado.", { done, total });
   }
   if (publishToClients) {

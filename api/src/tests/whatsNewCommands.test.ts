@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideCreate, decideDelete, decideTake, decideRelease, decideMarkTested, decideMarkFailed, decidePublish, decideSaveDraft, DraftInSchema,
+import { decideCreate, decideCorrect, CorrectInSchema, decideDelete, decideTake, decideRelease, decideMarkTested, decideMarkFailed, decidePublish, decideSaveDraft, DraftInSchema,
   decideClientText, decideSetClientVisibility, decideRoundProgress, MarkTestedInSchema, RoundProgressInSchema, ClientTextInSchema,
   type CommandContext, type EntryState } from "../lib/whatsNewCommands";
 import { buildActor, canSeeEntry } from "../lib/whatsNewAccess";
@@ -22,6 +22,35 @@ export const entry = (): EntryState => ({
 function held(): EntryState { return { ...entry(), status: "en_pruebas", currentRoundNo: 1, openRound: { id: "round", roundNo: 1, revisionNo: 1, holderId: "tester", checklist: [{ itemNo: 1, label: "Probar", checked: false }] } }; }
 
 describe("Qué hay de nuevo domain gates", () => {
+  it.each([{ actions: [] }, { actions: [{ code: "probar", label: "Probar", detail: null }] }])("publishes and corrects with optional actions %j", ({ actions }) => {
+    const ctx = context(); ctx.actor.id = "developer";
+    const state = { ...entry(), actions };
+    expect(decidePublish(ctx, { ...state, status: "borrador" }).effects)
+      .toContainEqual(expect.objectContaining({ kind: "revision.insert", actions: actions.map(action => expect.objectContaining(action)) }));
+    const input = CorrectInSchema.parse({ whatChanged: doc, correctionNote: doc,
+      requiredActions: actions.map(action => ({ actionCode: action.code, detail: action.detail })) });
+    expect(decideCorrect(ctx, state, input).status).toBe("sin_probar");
+  });
+
+  it("approves an entry with no actions without bypassing a nonempty checklist", () => {
+    const state = held();
+    expect(() => decideMarkTested(context(), state, false)).toThrow("Complete el checklist");
+    const round = { ...state.openRound!, checklist: [] };
+    expect(() => decideMarkTested(context(), { ...state, openRound: round }, false)).toThrow("Complete el checklist");
+    expect(decideMarkTested(context(), { ...state, actions: [], openRound: round }, false).status).toBe("probado");
+  });
+
+  it("does not rewrite unchanged route, system, action or empty attachment rows when saving text", () => {
+    const ctx = context(); ctx.actor.id = "developer";
+    const state = { ...entry(), status: "borrador" as const, systems: ["sag_web" as const] };
+    const payload = { systems: state.systems, routes: state.routes, attachments: [],
+      requiredActions: [{ actionCode: "probar", detail: doc }], whatChanged: doc };
+    const saved = decideSaveDraft(ctx, state, payload);
+    expect(saved.effects.filter(e => e.kind.endsWith(".replace"))).toEqual([]);
+    const changed = decideSaveDraft(ctx, state, { ...payload, routes: [{ ...state.routes[0], option: "FACTURAS" }], requiredActions: [] });
+    expect(changed.effects).toContainEqual(expect.objectContaining({ kind: "routes.replace" }));
+    expect(changed.effects).toContainEqual({ kind: "actions.replace", actions: [] });
+  });
   it("requires an explicit approval choice and validates public content and permission independently", () => {
     expect(MarkTestedInSchema.safeParse({}).success).toBe(false);
     const ctx = context();

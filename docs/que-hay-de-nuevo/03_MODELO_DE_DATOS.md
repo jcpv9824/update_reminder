@@ -160,7 +160,7 @@ Estados en `whats_new.entries.status`: `borrador`, `sin_probar`, `en_pruebas`, `
 |---|---|---|---|---|
 | — | Crear | `borrador` | Autor (`author` y área Desarrollo) | |
 | `borrador` | Guardar borrador o autoguardado | `borrador` | Autor dueño | Solo el tamaño del contenido |
-| `borrador` | Publicar a Soporte | `sin_probar` | Autor dueño | Validación completa: tipo; sistema; de 1 a 10 rutas válidas y no repetidas; Qué cambió no vacío; al menos una acción con detalle; en Nuevo, cliente (texto o referencia) y asesor activo con área Soporte (QA-05). Crea la revisión 1. |
+| `borrador` | Publicar a Soporte | `sin_probar` | Autor dueño | Validación completa: tipo; sistema; de 1 a 10 rutas válidas y no repetidas; Qué cambió no vacío; en Nuevo, cliente y, si se asigna, asesor activo con área Soporte. Las acciones y sus detalles no son obligatorios. Crea la revisión 1. |
 | `borrador` | Eliminar | `eliminada` | Autor dueño o `manage` | Los archivos quedan sin referencia (ver `05`) |
 | `sin_probar` | Corregir | `sin_probar` | Autor dueño | Nota de corrección obligatoria. Crea la revisión n+1. Solo cambian Qué cambió y las acciones (QA-06). |
 | `sin_probar` | Tomar | `en_pruebas` | `test` y área Soporte | No figura en `entry_contributors` (QA-04). Crea la ronda en estado `tomada`, con su checklist en blanco a partir de la revisión vigente. |

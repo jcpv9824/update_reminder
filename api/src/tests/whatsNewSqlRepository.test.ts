@@ -1,3 +1,6 @@
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import sql from "mssql";
 import { describe, expect, it, vi } from "vitest";
 import { readEntry, readEntries, systemsFromRow, type Db, type query } from "../lib/whatsNewSqlRepository";
 
@@ -48,6 +51,29 @@ describe("Qué hay de nuevo batch reads", () => {
     const single = await readEntry({} as Db, "a", false, singleLoad as typeof query);
     expect(single!.detail.participants.every((p) => Object.keys(p).sort().join(",") === "displayName,id,role")).toBe(true);
     expect(single!.state.asesorParticipantIds).toEqual(["participant-a"]);
+
+    const db = { connected: true } as Db;
+    const driver = vi.spyOn(sql.Request.prototype, "query").mockImplementation((async (statement: string) => {
+      await delay(20);
+      const recordsets = await Promise.all(statement.split(";").filter(part => part.trim()).map(part => singleLoad(db, part.trim())));
+      return { recordsets, recordset: recordsets[0] };
+    }) as unknown as typeof sql.Request.prototype.query);
+    try {
+      let start = performance.now();
+      const sequential = await readEntry(db, "a", true, (async (handle: Db, statement: string) => {
+        await delay(20);
+        return singleLoad(handle, statement);
+      }) as typeof query);
+      const sequentialMs = Math.round(performance.now() - start);
+      start = performance.now();
+      const batched = await readEntry(db, "a", true);
+      const batchMs = Math.round(performance.now() - start);
+      expect(batched).toEqual(sequential);
+      expect(driver).toHaveBeenCalledTimes(2);
+      expect(driver.mock.calls[0][0]).toContain("WITH (UPDLOCK,HOLDLOCK)");
+      expect(driver.mock.calls[1][0]).toContain("WHERE r.entry_key=@key");
+      console.info(`Synthetic SQL latency (20 ms/request), single entry: sequential ${sequentialMs} ms, batched ${batchMs} ms.`);
+    } finally { driver.mockRestore(); }
   });
   it("rejects more than 200 entries before any database request", async () => {
     const execute = vi.fn();

@@ -84,7 +84,7 @@ Arriba de la lista se muestra un resumen: total de entradas, borradores, sin pro
 | 2 | Sistema | Radio | SAG Web · SAG Clásico |
 | 3 | Ruta | Constructor dinámico | Ver 4.3. Se requiere al menos una ruta. |
 | 4 | Qué cambió | Editor enriquecido **mediano**, de unas 5 filas | Obligatorio. Usa el lenguaje del usuario. Si es un parámetro, se escribe su nombre y en qué maestro está. |
-| 5 | Acción requerida | Casillas y un editor **compacto** por casilla, de 2 filas | Al menos una. Las opciones fijas son: Leer las reglas de negocio · Dar permiso a la opción · Probar estas opciones o módulos · Otro. Cada casilla marcada abre su propio editor compacto y obligatorio. |
+| 5 | Acción requerida | Casillas y un editor **compacto** por casilla, de 2 filas | No se exige marcar acciones. Las opciones fijas son: Leer las reglas de negocio · Dar permiso a la opción · Probar estas opciones o módulos · Otro. Cada casilla marcada abre un editor compacto; su contenido puede quedar vacío. |
 | 6 | Cliente | Selector buscable | Solo para Nuevo. **Por ahora es un selector abierto sin fuente de datos**, porque la marca «activo en SAG Web» la está construyendo otra línea de trabajo. Se puede guardar vacío en borrador; para publicar debe tener un valor. |
 | 7 | Asesor a cargo de pruebas iniciales | Selector buscable | Solo para Nuevo. Lista los usuarios activos con área Soporte. |
 | 8 | Documento de reglas de negocio | Lista de adjuntos | Opcional, solo para Nuevo. Acepta varios elementos, cada uno **Archivo** (Word, PDF o Excel) o **Enlace** (URL https). |

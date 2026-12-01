@@ -59,8 +59,24 @@ describe("Novedades · sistemas y rutas", () => {
   });
   it("Soporte inicial es opcional y su ausencia no bloquea publicar un Nuevo completo", async () => {
     mount(`${base}/draft/editar`);
-    expect(await screen.findByRole("combobox", { name: /Asesor a cargo de las pruebas iniciales/ })).toHaveAccessibleName(/opcional/);
+    expect(await screen.findByRole("combobox", { name: "Asesor a cargo de las pruebas iniciales" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Publicar a Soporte" })).toBeEnabled();
+  });
+  it("permite publicar sin acciones y al marcar una conserva el detalle vacío en el envío", async () => {
+    const loaded = { ...entry, requiredActions: [], rounds: [], findings: [], log: [], participants: [], revisions: [], clientText: null };
+    vi.mocked(api.put).mockResolvedValue({ ...loaded, etag: '"v2"' });
+    vi.mocked(api.post).mockResolvedValue({ ...loaded, status: "sin_probar" });
+    mount(`${base}/draft/editar`, loaded);
+    expect(await screen.findByRole("group", { name: "5. Acción requerida" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publicar a Soporte" })).toBeEnabled();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Validar" }));
+    expect(await screen.findByRole("textbox", { name: "Detalle de Validar" })).toBeInTheDocument();
+    const publish = screen.getByRole("button", { name: "Publicar a Soporte" });
+    expect(publish).toBeEnabled();
+    fireEvent.click(publish);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/whats-new/entries/draft/draft",
+      expect.objectContaining({ requiredActions: [{ actionCode: "validar", detail: null }] }), expect.anything()));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/whats-new/entries/draft/publish", {}, expect.anything()));
   });
   it("una Vía libre nueva no se publica como Web; una vacía se puede guardar como borrador", async () => {
     mount(`${base}/draft/editar`);
