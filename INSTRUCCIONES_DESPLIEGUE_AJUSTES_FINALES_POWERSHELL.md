@@ -1,5 +1,7 @@
 # Instrucciones de despliegue de últimos cambios con PowerShell
 
+> **Guía histórica. No ejecutar estos pasos.** El procedimiento vigente para publicar la API y el frontend por separado está en [DESPLIEGUE.md](DESPLIEGUE.md).
+
 Fecha: 2026-05-08
 
 Estos pasos publican los cambios finales de flujo **Cliente → Dominio → Base de datos → Tareas**, responsables manuales opcionales, recordatorios por responsable, **Programaciones especiales** separadas de la frecuencia normal del dominio, el tablero agrupado de tareas, el modal amplio de detalle, la ventana visible de tareas, las frecuencias con fecha de fin opcional, la reorganización de **Alertas y correos**, el fix urgente del detalle de tareas para quitar acciones antiguas, la corrección para limpiar responsables específicos al volver al rol predeterminado, la carga segura de conexión de bases para tareas por rol y la regeneración limpia de tareas obsoletas.

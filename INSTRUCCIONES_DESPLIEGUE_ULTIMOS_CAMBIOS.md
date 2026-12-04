@@ -1,5 +1,7 @@
 # Instrucciones de despliegue de los últimos cambios
 
+> **Guía histórica. No ejecutar estos pasos.** El procedimiento vigente para publicar la API y el frontend por separado está en [DESPLIEGUE.md](DESPLIEGUE.md).
+
 Este archivo documenta cómo desplegar los últimos cambios del **Programador de Actualizaciones ERP** usando PowerShell, incluyendo backend, frontend y envío a Git.
 
 Cambios incluidos:

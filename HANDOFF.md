@@ -1,8 +1,8 @@
 # Handoff — Programador de Actualizaciones ERP
 
-Este documento es el contexto operativo para continuar el proyecto con otro chat o agente de IA. La aplicación ya existe y está parcialmente desplegada; no debe reconstruirse desde cero. Antes de editar, el siguiente agente debe inspeccionar los archivos reales del repositorio porque este proyecto cambia con frecuencia.
+> **Relevo histórico.** Las secciones que siguen se conservan como referencia, no como instrucciones vigentes. Para continuar el proyecto, use [AGENTS.md](AGENTS.md) y [ARCHITECTURE.md](ARCHITECTURE.md). Para publicar o revertir un despliegue, consulte [DESPLIEGUE.md](DESPLIEGUE.md).
 
-## Cómo usar este archivo en otro chat
+## Relevo original (histórico)
 
 1. Abra un chat nuevo con el asistente o agente de programación.
 2. Adjunte este archivo o pegue su contenido completo.

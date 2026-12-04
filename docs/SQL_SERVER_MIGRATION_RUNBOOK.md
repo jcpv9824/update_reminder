@@ -1,5 +1,7 @@
 # Runbook de migración de Portal SAG Web a SQL Server
 
+> **Historial del corte de Cosmos a SQL Server.** No ejecute los pasos históricos de dual-read, corte o reversión a Cosmos. Para el despliegue y la reversión vigentes consulte [DESPLIEGUE.md](../DESPLIEGUE.md); para el contrato de migraciones numeradas y sus validaciones, consulte [ARCHITECTURE.md](../ARCHITECTURE.md#sql-migrations).
+
 Versión: **2026-07-23**
 
 Base recibida: **2026-07-16** (`PortalSAGWeb`; production MVP; intake técnico completado)

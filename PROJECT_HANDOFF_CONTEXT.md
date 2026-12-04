@@ -1,8 +1,8 @@
 # Project Handoff Context — Programador de Actualizaciones del ERP
 
-Use this document as the main context file when continuing this project with another AI assistant or chatbot.
+> **Historical handoff.** The sections below are retained for reference, not as current instructions. Start with [AGENTS.md](AGENTS.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Use [DESPLIEGUE.md](DESPLIEGUE.md) for the current deployment and rollback procedure.
 
-## How To Use This File In Another Chat
+## Original handoff (historical)
 
 1. Start a new chat with the AI assistant.
 2. Upload this file, or paste its full contents into the chat.

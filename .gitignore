@@ -15,3 +15,8 @@ migration/work/
 migration/connect-sql-server/*.local.*
 migration/connect-sql-server/*.secret.*
 migration/connect-sql-server/*.credential.*
+
+# Local deployment packages and TypeScript build state
+/api/api-deploy-*.zip
+/api/.deploy-*/
+*.tsbuildinfo
