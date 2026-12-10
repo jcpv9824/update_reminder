@@ -19,6 +19,7 @@ const MSG = {
   edicion: "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=).",
   sinR: "Le falta el código del informe (r=...).",
   comilla: "El enlace no puede tener comillas simples.",
+  caracteres: "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI.",
 };
 
 const R = "eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9";
@@ -88,5 +89,49 @@ describe("normalizeDashboardUrl · casos propios derivados de ESPEC §5", () => 
   it("§5.8 enlace de publicación correcto → {url, error:null} sin cambios", () => {
     expect(normalizeDashboardUrl(OK)).toStrictEqual({ url: OK, error: null });
     expect(normalizeDashboardUrl(`  '${OK}'  `)).toStrictEqual({ url: OK, error: null });
+  });
+});
+
+describe("normalizeDashboardUrl · casos propios de ESPEC §16.2 (hallazgo M1)", () => {
+  // Cada enlace cumple todas las demás reglas: solo falla la que se prueba.
+  it("carácter fuera del conjunto permitido (\", <, >, \\, `, {, }, |, ^) → «caracteres no permitidos»", () => {
+    for (const bad of ['"', "<", ">", "\\", "`", "{", "}", "|", "^"]) {
+      const result = normalizeDashboardUrl(`${OK}&x=a${bad}b`);
+      expect(result.error, JSON.stringify(bad)).toBe(MSG.caracteres);
+    }
+  });
+
+  it("carácter de control dentro del enlace → «caracteres no permitidos»", () => {
+    for (const control of ["\u0001", "\u001f", "\u007f"]) {
+      expect(normalizeDashboardUrl(`${OK}&x=a${control}b`).error, JSON.stringify(control)).toBe(MSG.caracteres);
+    }
+  });
+
+  it("la comilla simple conserva su propio mensaje (§5 paso 7)", () => {
+    expect(normalizeDashboardUrl(`${OK}&x=a'b`).error).toBe(MSG.comilla);
+  });
+
+  it("puerto explícito o usuario/contraseña en el enlace → «No es un enlace de Power BI.»", () => {
+    expect(normalizeDashboardUrl(`https://app.powerbi.com:8443/view?r=${R}`).error).toBe(MSG.noPowerBi);
+    expect(normalizeDashboardUrl(`https://usuario:clave@app.powerbi.com/view?r=${R}`).error).toBe(MSG.noPowerBi);
+    expect(normalizeDashboardUrl(`https://usuario@app.powerbi.com/view?r=${R}`).error).toBe(MSG.noPowerBi);
+  });
+
+  it("«/view?» o «r» solo en el fragmento # no cuentan", () => {
+    expect(normalizeDashboardUrl(`https://app.powerbi.com/groups/me/reports/abc#/view?r=${R}`).error).toBe(MSG.edicion);
+    expect(normalizeDashboardUrl(`https://app.powerbi.com/groups/me/reports/abc#/reportEmbed?reportId=1`).error).toBe(MSG.edicion);
+    expect(normalizeDashboardUrl(`https://app.powerbi.com/view?pageName=ReportSection#r=${R}`).error).toBe(MSG.sinR);
+  });
+
+  it("el valor devuelto es el href normalizado (parsed.href)", () => {
+    expect(normalizeDashboardUrl(`https://APP.PowerBI.com/view?r=${R}`)).toStrictEqual({ url: OK, error: null });
+    expect(normalizeDashboardUrl(`http://APP.POWERBI.COM/view?r=${R}`)).toStrictEqual({ url: OK, error: null });
+    const embed = "https://app.powerbi.com/reportEmbed?reportId=11111111-1111-1111-1111-111111111111&autoAuth=true";
+    expect(normalizeDashboardUrl(embed.replace("app.powerbi.com", "App.PowerBI.com"))).toStrictEqual({ url: embed, error: null });
+    for (const input of [OK, `https://APP.PowerBI.com/view?r=${R}&pageName=ReportSection#x`, `https://powerbi.com/view?r=${R}`]) {
+      const { url, error } = normalizeDashboardUrl(input);
+      expect(error).toBeNull();
+      expect(url).toBe(new URL(url).href);
+    }
   });
 });

@@ -385,6 +385,37 @@ describe("applyBiDashboards", () => {
     expect(db.plans[0].newJson).toBe(JSON.stringify([{ id: 1, tipo: "Contable", url: URL_A }]));
   });
 
+  it("M1 (§16.2) escribe parsed.href: host en mayúsculas en minúsculas y segmentos .. resueltos", async () => {
+    const db = fakeDatabase({ raw: null });
+    const upper = URL_A.replace("https://app.powerbi.com/view", "https://APP.PowerBI.com/reports/../view");
+    await applyBiDashboards(applyInput({ dashboards: [{ typeId: 1, url: upper }] }, null), { openDatabase: db.openDatabase, typeStore: memoryStore() });
+    expect(db.plans[0].newJson).toBe(JSON.stringify([{ id: 1, tipo: "Contable", url: URL_A }]));
+  });
+
+  it.each([
+    ["</script>", `${URL_A}</script><script>alert(1)</script>`],
+    ["comilla doble", `${URL_A}"x`],
+    ["barra invertida antes de @", "https://app.powerbi.com\\@evil.com/view?r=a"],
+    ["carácter de control", `${URL_A}\u0001`],
+  ])("M1 (§16.2) enlace con %s → 400 caracteres no permitidos, sin abrir la base", async (_name, url) => {
+    const db = fakeDatabase();
+    const error = await rejection(applyBiDashboards(applyInput({ dashboards: [{ typeId: 1, url }] }), { openDatabase: db.openDatabase, typeStore: memoryStore() }));
+    expect(error.status).toBe(400);
+    expect(error.message).toBe("El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI.");
+    expect(db.openDatabase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["puerto explícito", "https://app.powerbi.com:8443/view?r=a"],
+    ["usuario y contraseña", "https://u:p@app.powerbi.com/view?r=a"],
+  ])("M1 (§16.2) enlace con %s → 400 «No es un enlace de Power BI.»", async (_name, url) => {
+    const db = fakeDatabase();
+    const error = await rejection(applyBiDashboards(applyInput({ dashboards: [{ typeId: 1, url }] }), { openDatabase: db.openDatabase, typeStore: memoryStore() }));
+    expect(error.status).toBe(400);
+    expect(error.message).toBe("No es un enlace de Power BI.");
+    expect(db.openDatabase).not.toHaveBeenCalled();
+  });
+
   it("éxito: marca como usados los tipos aplicados", async () => {
     const db = fakeDatabase();
     const typeStore = memoryStore();
@@ -444,6 +475,19 @@ describe("applyBiDashboards", () => {
     expect(db.sessions[1].readDashboardsRaw).toHaveBeenCalled();
     expect(db.sessions[1].apply).not.toHaveBeenCalled();
     expect(result).toMatchObject({ databaseName: "DEMO-DB", databaseChanged: true, dashboards: examples.applyOk.dashboards });
+    expect(allClosed(db.sessions)).toBe(true);
+  });
+
+  it("B3 (§16.4) COMMIT incierto cuando newJson es igual al JSON leído al inicio → 502 databaseChanged:\"unknown\" aunque la relectura coincida", async () => {
+    const raw = JSON.stringify([{ id: 1, tipo: "Contable", url: URL_A }]);
+    const db = fakeDatabase({ raw, commitUnknown: "applied" });
+    const typeStore = memoryStore();
+    const error = await rejection(applyBiDashboards(applyInput({ dashboards: [{ typeId: 1, url: URL_A }] }, raw), { openDatabase: db.openDatabase, typeStore }));
+    expect(db.plans[0].newJson).toBe(raw);
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(COMMIT_UNKNOWN);
+    expect(error.details).toMatchObject({ stage: "commit", databaseChanged: "unknown" });
+    expect(typeStore.markUsed).not.toHaveBeenCalled();
     expect(allClosed(db.sessions)).toBe(true);
   });
 

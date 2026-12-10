@@ -71,7 +71,8 @@ IF NOT EXISTS (SELECT 1 FROM implementation.bi_dashboard_types WITH (UPDLOCK,HOL
   INSERT implementation.bi_dashboard_types(name,json_type,menu_code,sort_order) VALUES
     (N'BI Contable',N'Contable','INF21',1),
     (N'BI Comercial',N'Comercial','INF25',2),
-    (N'BI Inventarios',N'Inventario','INF29',3);
+    (N'BI Citas',N'Citas','INF26',3),
+    (N'BI Inventarios',N'Inventario','INF29',4);
 
 -- Narrow object-level grants; types are deactivated, never deleted.
 GRANT SELECT,INSERT,UPDATE ON OBJECT::implementation.bi_dashboard_types TO portal_runtime;

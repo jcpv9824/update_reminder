@@ -81,11 +81,18 @@ describe("CA-29 migración 088_bi_dashboard_types.sql", () => {
     expect(code).not.toMatch(/\bDELETE FROM\b/i);
   });
 
-  it("siembra los 3 tipos solo si la tabla está vacía", () => {
+  it("siembra los 4 tipos de la ESPEC §16.1, en orden, solo si la tabla está vacía", () => {
     has(/N?'BI Contable' ?, ?N?'Contable' ?, ?N?'INF21' ?, ?1\b/);
     has(/N?'BI Comercial' ?, ?N?'Comercial' ?, ?N?'INF25' ?, ?2\b/);
-    has(/N?'BI Inventarios' ?, ?N?'Inventario' ?, ?N?'INF29' ?, ?3\b/);
+    has(/N?'BI Citas' ?, ?N?'Citas' ?, ?N?'INF26' ?, ?3\b/);
+    has(/N?'BI Inventarios' ?, ?N?'Inventario' ?, ?N?'INF29' ?, ?4\b/);
+    const seedRows = code.match(/\( ?N?'BI [^']+' ?, ?N?'[^']+' ?, ?N?'INF\d+' ?, ?\d+ ?\)/g) ?? [];
+    expect(seedRows).toHaveLength(4);
     has(/NOT EXISTS ?\( ?SELECT (1|\*|TOP ?\(?1\)?[^)]*) FROM implementation\.bi_dashboard_types|\(SELECT COUNT\(\*\) FROM implementation\.bi_dashboard_types\) ?= ?0/i);
+  });
+
+  it("Shapethy no está en la semilla (§16.1)", () => {
+    expect(sql.toLowerCase()).not.toContain("shapethy");
   });
 
   it("da SELECT, INSERT, UPDATE a portal_runtime y niega DELETE", () => {

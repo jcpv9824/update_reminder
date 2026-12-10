@@ -228,9 +228,11 @@ describe("CA-28 coherencia interna de los ejemplos con la ESPEC", () => {
     for (const user of examples.users.users) expect(user.nit).toMatch(/^\d{1,3}(\.\d{3})*(-\d)?$/);
   });
 
-  it("el ejemplo de tipos usa la semilla de la migración 088", () => {
-    expect(examples.types.types.map((type: BiDashboardType) => [type.name, type.jsonType, type.menuCode, type.sortOrder]))
-      .toEqual([["BI Contable", "Contable", "INF21", 1], ["BI Comercial", "Comercial", "INF25", 2], ["BI Inventarios", "Inventario", "INF29", 3]]);
+  it("los tipos del ejemplo son tipos de la semilla de la migración 088 (ESPEC §16.1)", () => {
+    const seed = [["BI Contable", "Contable", "INF21"], ["BI Comercial", "Comercial", "INF25"], ["BI Citas", "Citas", "INF26"], ["BI Inventarios", "Inventario", "INF29"]];
+    for (const type of examples.types.types as BiDashboardType[]) {
+      expect(seed).toContainEqual([type.name, type.jsonType, type.menuCode]);
+    }
   });
 });
 

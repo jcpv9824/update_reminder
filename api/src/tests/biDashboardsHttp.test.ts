@@ -364,6 +364,16 @@ describe("CA-15 validación del cuerpo", () => {
     expect(context.db.openDatabase).not.toHaveBeenCalled();
   });
 
+  it("M1 (§16.2) apply con </script> en el enlace → 400 caracteres no permitidos, sin abrir la base", async () => {
+    const context = setup();
+    const url = `${OLD_URL}</script><script>alert(1)</script>`;
+    const response = await context.handlers.apply(req("implementation/bi-dashboards/apply", applyBody({ dashboards: [{ typeId: 1, url }] })));
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({ error: "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI." });
+    expect(context.db.openDatabase).not.toHaveBeenCalled();
+    expectSafeHeaders(response);
+  });
+
   it.each([
     ["sin tableros", { dashboards: [] }, "Agregue al menos un tablero."],
     ["confirmación que no es huella", { confirmationToken: "abc" }, "La confirmación no es válida. Revise de nuevo la conexión."],

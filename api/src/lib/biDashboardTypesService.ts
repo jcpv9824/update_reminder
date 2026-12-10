@@ -36,7 +36,7 @@ export function normalizeTypeFields(input: TypeFields): TypeFields {
   const name = String(input.name ?? "").trim();
   if (name.length < 1 || name.length > BI_LIMITS.maxTypeNameLength) throw invalid(TYPE_FIELD_MESSAGES.name);
   const jsonType = String(input.jsonType ?? "").trim();
-  if (jsonType.length < 1 || jsonType.length > BI_LIMITS.maxJsonTypeLength || /["'\\]/.test(jsonType)) {
+  if (jsonType.length < 1 || jsonType.length > BI_LIMITS.maxJsonTypeLength || !/^[\p{L}\p{M}0-9 \-_.()]+$/u.test(jsonType)) {
     throw invalid(TYPE_FIELD_MESSAGES.jsonType);
   }
   const menuCode = String(input.menuCode ?? "").trim().toUpperCase();

@@ -21,6 +21,8 @@ const MESSAGES = {
   edit: "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=).",
   r: "Le falta el código del informe (r=...).",
   quote: "El enlace no puede tener comillas simples.",
+  // ESPEC §16.2 (v1.2, hallazgo M1)
+  chars: "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI.",
 };
 const VALID = "Enlace válido.";
 const NOT_REACHABLE = "Este enlace no abre ningún tablero. Revise que esté publicado.";
@@ -49,6 +51,25 @@ describe("CA-06 normalizeDashboardUrl: tabla de casos compartida con el frontend
     const result = normalizeDashboardUrl(item.input);
     expect(result.error).toBe(item.error);
     if (item.url !== null) expect(result.url).toBe(item.url);
+  });
+
+  it("M1 (§16.2) la tabla incluye los casos de seguridad y de parsed.href", () => {
+    const m1 = URL_CASES.filter((item) => item.name.startsWith("M1 "));
+    expect(m1.length).toBeGreaterThanOrEqual(20);
+    expect(m1.filter((item) => item.error === MESSAGES.chars).length).toBeGreaterThanOrEqual(12);
+    expect(m1.some((item) => item.error === null && item.url !== null && item.url !== item.input)).toBe(true);
+  });
+
+  it("M1 (§16.2) ningún enlace aceptado trae caracteres fuera del conjunto permitido y el valor es parsed.href", () => {
+    const inputs = [...URL_CASES.map((item) => item.input), "https://APP.PowerBI.com/a/../view?r=abc"];
+    for (const input of inputs) {
+      const result = normalizeDashboardUrl(input);
+      if (result.error !== null) continue;
+      expect(result.url).toMatch(/^[A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%]+$/);
+      expect(result.url).toBe(new URL(result.url).href);
+      const parsed = new URL(result.url);
+      expect(parsed.username + parsed.password + parsed.port).toBe("");
+    }
   });
 
   it("es idempotente: normalizar un enlace ya normalizado no lo cambia", () => {

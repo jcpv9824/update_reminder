@@ -179,6 +179,47 @@ describe("CA-18 crear", () => {
     expect(context.audit).not.toHaveBeenCalled();
   });
 
+  const JSON_TYPE_MESSAGE = "Escriba el tipo en la lista (máximo 50 caracteres, sin comillas).";
+
+  it.each([
+    ["signo <", "Ven<tas"],
+    ["signo >", "Ven>tas"],
+    ["etiqueta script", "<script>"],
+    ["ampersand", "Ventas & Costos"],
+    ["tabulador interno", "Ven\ttas"],
+    ["carácter de control BEL", "Ven\u0007tas"],
+    ["carácter NUL", "Ven\u0000tas"],
+    ["barra", "Ventas/Costos"],
+    ["punto y coma", "Ventas;"],
+  ])("B1 (§16.3) jsonType con %s → 400 con el mensaje del campo, sin llamar al store", async (_name, jsonType) => {
+    const context = setup();
+    const response = await context.handlers.create(req("POST", { name: "BI Nómina", jsonType, menuCode: "INF33" }));
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({ error: JSON_TYPE_MESSAGE });
+    expect(context.store.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["tildes y ñ", "Gestión Diseño Ñandú"],
+    ["dígitos", "Ventas2026"],
+    ["espacio", "Talento Humano"],
+    ["guion, guion bajo, punto y paréntesis", "Costo-neto_v2.(final)"],
+    ["Citas", "Citas"],
+  ])("B1 (§16.3) jsonType con %s es válido → 201", async (_name, jsonType) => {
+    const context = setup();
+    const response = await context.handlers.create(req("POST", { name: "BI Nuevo", jsonType, menuCode: "INF33" }));
+    expect(response.status).toBe(201);
+    expect(context.store.create).toHaveBeenCalledWith({ name: "BI Nuevo", jsonType, menuCode: "INF33" }, ACTOR.id);
+  });
+
+  it("B1 (§16.3) también al editar: jsonType con < → 400", async () => {
+    const context = setup();
+    const response = await context.handlers.update(req("PATCH", updateBody(typeTwo(), { jsonType: "Com<ercial" }), { id: "2" }));
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({ error: JSON_TYPE_MESSAGE });
+    expect(context.store.update).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["llave de más", { name: "BI Nómina", jsonType: "Nomina", menuCode: "INF33", active: false }],
     ["intenta fijar el orden", { name: "BI Nómina", jsonType: "Nomina", menuCode: "INF33", sortOrder: 1 }],

@@ -16,7 +16,11 @@ export const DASHBOARD_URL_MESSAGES = {
   edit: "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=).",
   missingR: "Le falta el código del informe (r=...).",
   singleQuote: "El enlace no puede tener comillas simples.",
+  chars: "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI.",
 } as const;
+
+/** ESPEC §16.2: todo lo que no sea A-Za-z0-9-._~:/?#[]@!$&()*+,;=% (la comilla simple se trata aparte). */
+const DISALLOWED_URL_CHAR = /[^A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%']/;
 
 function cleanLink(raw: string): string {
   // Paso 1: invisibles fuera, NBSP→espacio, sin espacios (de los extremos ni internos)
@@ -52,10 +56,13 @@ function rawQueryParam(url: string, name: string): string | null {
 
 export function normalizeDashboardUrl(raw: string): DashboardUrlResult {
   let url = cleanLink(raw);
-  if (!url) return { url, error: DASHBOARD_URL_MESSAGES.empty };
+  if (url === "") return { url, error: DASHBOARD_URL_MESSAGES.empty };
+  if (url.slice(0, 7).toLowerCase() === "http://") url = `https://${url.slice(7)}`;
+  if (url.slice(0, 8).toLowerCase() !== "https://") return { url, error: DASHBOARD_URL_MESSAGES.https };
 
-  if (/^http:\/\//i.test(url)) url = `https://${url.slice("http://".length)}`;
-  if (!/^https:\/\//i.test(url)) return { url, error: DASHBOARD_URL_MESSAGES.https };
+  // §16.2 (M1): solo caracteres de URL. La comilla simple conserva su mensaje propio (al final).
+  const hasQuote = url.includes("'");
+  if (!hasQuote && DISALLOWED_URL_CHAR.test(url)) return { url, error: DASHBOARD_URL_MESSAGES.chars };
 
   let parsed: URL;
   try {
@@ -63,16 +70,23 @@ export function normalizeDashboardUrl(raw: string): DashboardUrlResult {
   } catch {
     return { url, error: DASHBOARD_URL_MESSAGES.notPowerBi };
   }
+  // Sin usuario, contraseña ni puerto explícito.
+  const authority = url.slice(8).split(/[/?#]/)[0];
+  if (authority.includes("@") || authority.includes(":") || parsed.username || parsed.password || parsed.port) {
+    return { url, error: DASHBOARD_URL_MESSAGES.notPowerBi };
+  }
   const host = parsed.hostname.toLowerCase();
   if (host !== "powerbi.com" && !host.endsWith(".powerbi.com")) return { url, error: DASHBOARD_URL_MESSAGES.notPowerBi };
 
-  // Solo la parte después del servidor (ruta y parámetros), sin mayúsculas.
-  const authorityEnd = url.slice(8).search(/[/?#]/);
-  const rest = (authorityEnd < 0 ? "" : url.slice(8 + authorityEnd)).toLowerCase();
-  const isView = rest.includes("/view?");
-  if (!isView && !rest.includes("/reportembed?")) return { url, error: DASHBOARD_URL_MESSAGES.edit };
-  if (isView && !(rawQueryParam(url, "r") ?? "")) return { url, error: DASHBOARD_URL_MESSAGES.missingR };
-
-  if (url.includes("'")) return { url, error: DASHBOARD_URL_MESSAGES.singleQuote };
-  return { url, error: null };
+  // Ruta y parámetros sin el fragmento #: nunca cuenta lo que venga después de #.
+  const href = parsed.href;
+  const beforeHash = href.split("#")[0];
+  const hasQuery = beforeHash.includes("?");
+  const path = parsed.pathname.toLowerCase();
+  const isView = hasQuery && path.endsWith("/view");
+  if (!isView && !(hasQuery && path.endsWith("/reportembed"))) return { url, error: DASHBOARD_URL_MESSAGES.edit };
+  if (isView && !(rawQueryParam(beforeHash, "r") ?? "")) return { url, error: DASHBOARD_URL_MESSAGES.missingR };
+  if (hasQuote) return { url, error: DASHBOARD_URL_MESSAGES.singleQuote };
+  if (DISALLOWED_URL_CHAR.test(href)) return { url, error: DASHBOARD_URL_MESSAGES.chars };
+  return { url: href, error: null };
 }

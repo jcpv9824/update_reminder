@@ -84,6 +84,7 @@ const MSG = {
   bloqueo: "No se puede continuar con esta base. No se escribió nada.",
   sinTableros: "Esta base todavía no tiene tableros.",
   noDisponible: "— no disponible en esta base",
+  caracteres: "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI.",
   edicion: "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=).",
   reemplazo: "La base ya tiene un tablero Comercial: se le cambiará solo el enlace. Los demás tableros no se tocan.",
   repetido: "Ya agregó un tablero Contable. Quítelo de la lista si quiere cambiarlo.",
@@ -364,16 +365,17 @@ describe("Tableros BI · paso 2 Tableros (CA-05, CA-21)", () => {
     await conectar();
     expect(selectTipo()).toHaveValue("");
     const ops = opciones();
-    expect(ops).toHaveLength(1 + examples.databaseCheckOk.types.length);
+    const types = examples.databaseCheckOk.types;
+    expect(ops).toHaveLength(1 + types.length);
     expect(norm(ops[0].textContent)).toBe("Seleccione…");
-    expect(ops[1]).toHaveTextContent(/Contable/);
-    expect(ops[2]).toHaveTextContent(/Comercial/);
-    expect(ops[3]).toHaveTextContent(/Inventario/);
-    expect(ops[1].disabled).toBe(false);
-    expect(ops[2].disabled).toBe(false);
-    expect(ops[3].disabled).toBe(true);
-    expect(norm(ops[3].textContent)).toContain(MSG.noDisponible);
-    expect(norm(ops[1].textContent)).not.toContain(MSG.noDisponible);
+    expect(types.some((t) => !t.available)).toBe(true);
+    types.forEach((t, i) => {
+      const op = ops[i + 1];
+      expect(norm(op.textContent)).toContain(t.name);
+      expect(op.disabled).toBe(!t.available);
+      if (t.available) expect(norm(op.textContent)).not.toContain(MSG.noDisponible);
+      else expect(norm(op.textContent)).toContain(MSG.noDisponible);
+    });
   });
 
   it("CA-21 validación local con normalizeDashboardUrl: enlace de edición → mensaje y no se agrega", async () => {
@@ -396,6 +398,21 @@ describe("Tableros BI · paso 2 Tableros (CA-05, CA-21)", () => {
     expect(frame.getAttribute("src")).toBe(URL_CONTABLE);
     fireEvent.click(boton("Cerrar vista previa"));
     await waitFor(() => expect(screen.queryByTitle("Vista previa del tablero")).toBeNull());
+  });
+
+  it("§16.2 enlace con < o \" → «caracteres no permitidos»: no se agrega ni abre la vista previa", async () => {
+    renderPage();
+    await conectar();
+    for (const bad of [`${URL_CONTABLE}&x=<b`, `${URL_CONTABLE}&x="b`]) {
+      agregar(1, bad);
+      await verTexto(MSG.caracteres);
+      expect(screen.queryByText(exacto("Contable · Nuevo"))).toBeNull();
+      fireEvent.click(boton("Vista previa"));
+      await verTexto(MSG.caracteres);
+      expect(screen.queryByTitle("Vista previa del tablero")).toBeNull();
+    }
+    expect(callsTo(R.linkCheck)).toHaveLength(0);
+    expect(callsTo(R.apply)).toHaveLength(0);
   });
 
   it("CA-21 «Vista previa» con enlace inválido muestra el mensaje y no abre iframe", async () => {

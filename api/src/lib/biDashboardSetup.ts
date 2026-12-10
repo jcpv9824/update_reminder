@@ -275,7 +275,8 @@ export async function applyBiDashboards(input: ApplyInput, deps: BiDashboardSetu
       if (!(error instanceof CommitOutcomeUnknownError)) throw unchanged(error);
       // Se pierde la conexión al confirmar: no se supone nada; se revisa con una conexión nueva.
       await session.close().catch(() => undefined);
-      if (!(await verifyCommit(database, deps, newJson))) {
+      // §16.4 (B3): si lo nuevo es igual a lo leído al inicio, la relectura no prueba nada.
+      if (newJson === inspection.rawJson || !(await verifyCommit(database, deps, newJson))) {
         throw new BiDashboardError(MESSAGES.commitUnknown, 502, { stage: "commit", databaseChanged: "unknown" });
       }
       outcome = { permissionsInserted: 0, targets: 0 };
