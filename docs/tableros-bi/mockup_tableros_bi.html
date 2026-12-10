@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup Tableros BI</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<style>
+:root{--azul:#1C3664;--azul2:#14264a;--dorado:#D3C193;--bg:#f4f5f7;--card:#fff;--borde:#d1d3d2;--texto:#1f2937;--muted:#6b7280;--err:#b91c1c;--errbg:#fee2e2;--ok:#047857;--okbg:#d1fae5;--warn:#8a6d1f;--warnbg:#fdf6e3;--gris:#eef0f3}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--texto);font-size:14px}
+.app{display:flex;min-height:100vh}
+nav{width:260px;background:var(--azul);color:#fff;padding:16px 0;flex:none}
+nav .marca{padding:0 20px 16px;font-weight:600;letter-spacing:1px;line-height:1.2}
+nav .marca small{display:block;color:var(--dorado);font-size:12px}
+nav .mod{padding:10px 20px 4px;font-size:11px;text-transform:uppercase;color:#aab8cc}
+nav a{display:flex;gap:8px;align-items:center;padding:7px 20px;color:#fff;text-decoration:none;font-size:13px;cursor:pointer;opacity:.75}
+nav a.on{opacity:1;background:rgba(255,255,255,.12);border-left:3px solid var(--dorado);padding-left:17px}
+main{flex:1;padding:24px 28px;min-width:0}
+.pant{display:none}.pant.on{display:block}
+.card{background:var(--card);border:1px solid var(--borde);border-radius:10px;padding:16px 20px;margin-bottom:16px}
+.crumb{font-size:12px;color:var(--muted);margin:0 0 4px}
+h1{font-size:20px;margin:0 0 14px;display:flex;align-items:center;gap:10px}
+h2{font-size:15px;margin:0 0 10px}
+button{font:inherit;border:1px solid var(--borde);background:#fff;border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--texto)}
+button.pri{background:var(--azul);border-color:var(--azul);color:#fff}
+button.sm{padding:3px 8px;font-size:12px}
+button:disabled{opacity:.5;cursor:not-allowed}
+input,select{font:inherit;border:1px solid var(--borde);border-radius:6px;padding:7px 10px;width:100%;background:#fff}
+label.l{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
+.req::before{content:"";display:inline-block;width:6px;height:12px;border-radius:0 6px 6px 0;background:var(--err);margin-right:5px;vertical-align:-1px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 9px;border-radius:12px;white-space:nowrap}
+.c-ok{background:var(--okbg);color:var(--ok)}.c-warn{background:var(--warnbg);color:var(--warn)}.c-gris{background:var(--gris);color:var(--muted)}.c-azul{background:#e6ecf5;color:var(--azul)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;color:var(--muted);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--borde)}
+td{padding:8px 6px;border-bottom:1px solid #eceeef;vertical-align:middle}
+.alert{border-radius:6px;padding:10px 12px;font-size:13px;margin:10px 0}
+.a-err{background:var(--errbg);color:var(--err)}.a-warn{background:var(--warnbg);color:var(--warn)}.a-ok{background:var(--okbg);color:var(--ok)}.a-info{background:#eef3fa;color:var(--azul)}
+.pie{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:14px}
+.pie .nota{margin-right:auto;font-size:12px;color:var(--muted)}
+.pasos{display:flex;gap:0;margin-bottom:16px}
+.paso{flex:1;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);padding:8px 10px;border-bottom:3px solid var(--gris)}
+.paso b{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--gris);font-size:12px}
+.paso.on{color:var(--azul);border-bottom-color:var(--azul);font-weight:600}.paso.on b{background:var(--azul);color:#fff}
+.paso.ok{color:var(--ok);border-bottom-color:var(--ok)}.paso.ok b{background:var(--ok);color:#fff}
+.conx{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;background:#f7f9fc;border:1px solid var(--borde);border-radius:8px;padding:8px 12px;margin-bottom:14px}
+.tab{border:1px solid var(--borde);border-radius:8px;padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center}
+.prev{border:1px solid var(--borde);border-radius:8px;height:220px;display:flex;align-items:center;justify-content:center;background:repeating-linear-gradient(45deg,#f7f9fc,#f7f9fc 10px,#eef2f8 10px,#eef2f8 20px);color:var(--muted);font-size:13px;margin-top:8px}
+.ck{width:18px;height:18px;accent-color:var(--azul);cursor:pointer}
+.leyenda{font-size:12px;color:var(--muted);margin:0 0 14px;background:#fff;border:1px dashed var(--borde);border-radius:6px;padding:8px 12px}
+.scroll{max-height:300px;overflow:auto;border:1px solid #eceeef;border-radius:6px}
+.velo{background:rgba(0,0,0,.4);border-radius:10px;padding:30px;display:flex;justify-content:center;margin-top:12px}
+.modal{background:#fff;border-radius:10px;padding:18px 20px;max-width:520px}
+.chk{list-style:none;padding:0;margin:10px 0;font-size:13px}
+.chk li{display:flex;gap:8px;align-items:flex-start;padding:4px 0}
+.chk .ok{color:var(--ok)}.chk .no{color:var(--err)}.chk .av{color:var(--warn)}
+</style>
+</head>
+<body>
+<div class="app">
+<nav>
+  <div class="marca">PORTAL<small>SAG WEB</small></div>
+  <div class="mod">Implementación</div>
+  <a><i class="ti ti-image-in-picture"></i>Almacenamiento de archivos y logo</a>
+  <a><i class="ti ti-list-check"></i>Checklists</a>
+  <a class="on" data-ir="p2" id="navBI"><i class="ti ti-chart-bar"></i>Tableros BI</a>
+  <div class="mod">Configuración</div>
+  <a data-ir="pc" id="navTipos"><i class="ti ti-adjustments"></i>Tipos de tablero BI</a>
+</nav>
+<main>
+<p class="leyenda">Mockup de Implementación › Tableros BI. Datos de ejemplo. Versión final. Implementación › Tableros BI abre directo el asistente de 4 pasos (sin índice; lo aplicado queda en la Auditoría). Configuración › Tipos de tablero BI trae precargados Contable, Comercial e Inventario. Para ver los errores al conectar, escriba como base «SINTABLA» o «SINMENU».</p>
+
+<!-- ASISTENTE -->
+<section class="pant on" id="p2">
+<div class="card">
+<p class="crumb">Implementación › Tableros BI</p>
+<h1><i class="ti ti-chart-bar"></i>Tableros BI</h1>
+<div class="pasos" id="pasos"></div>
+<div id="conx"></div>
+
+<!-- PASO 1 -->
+<div id="s1">
+<div class="g2">
+<div><label class="l req">Servidor y puerto</label><input id="srv" placeholder="servidor.dominio.com,54103"></div>
+<div><label class="l req">Base de datos</label><input id="bd" placeholder="NOMBRE-DB"></div>
+<div><label class="l req">Usuario SQL</label><input id="usu" placeholder="usuario"></div>
+<div><label class="l req">Contraseña</label><input id="pw" type="password" placeholder="••••••••"></div>
+</div>
+<div id="m1"></div>
+<div class="pie" id="pie1"><span class="nota"><i class="ti ti-lock"></i> Conexión cifrada. La contraseña no se guarda: solo se usa mientras esta pantalla esté abierta.</span><button id="b1"><i class="ti ti-plug"></i> Probar conexión</button><button class="pri" id="b1c" style="display:none">Continuar <i class="ti ti-arrow-right"></i></button></div>
+</div>
+
+<!-- PASO 2 -->
+<div id="s2" style="display:none">
+<h2>Tableros que ya tiene esta base <span style="font-size:12px;color:var(--muted);font-weight:400">(leídos de la base de datos)</span></h2>
+<div id="actuales"></div>
+<h2 style="margin-top:16px">Agregar o cambiar un tablero</h2>
+<div style="display:grid;grid-template-columns:200px 1fr auto;gap:10px;align-items:end">
+<div><label class="l req">Tipo de tablero</label><select id="tipo"></select></div>
+<div><label class="l req">Enlace para insertar (embed)</label><input id="url" placeholder="https://app.powerbi.com/view?r=..."></div>
+<div style="display:flex;gap:6px"><button id="bPrev"><i class="ti ti-eye"></i> Vista previa</button><button id="bAdd"><i class="ti ti-plus"></i> Agregar</button></div>
+</div>
+<div id="m2"></div>
+<div id="prev"></div>
+<h2 style="margin-top:16px">Por escribir en la base</h2>
+<div id="cola"></div>
+<div id="m2b"></div>
+<div class="pie"><button data-paso="1"><i class="ti ti-arrow-left"></i> Atrás</button><button class="pri" id="b2">Continuar <i class="ti ti-arrow-right"></i></button></div>
+</div>
+
+<!-- PASO 3 -->
+<div id="s3" style="display:none">
+<h2>¿Qué usuarios tendrán acceso?</h2>
+<p style="font-size:13px;color:var(--muted);margin:-4px 0 10px">Los que marque tendrán acceso a todos los tableros que agregó en el paso anterior: <span id="dar"></span></p>
+<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><input id="q" placeholder="Buscar por nombre, NIT / cédula o correo" style="flex:1"><span id="cont" class="chip c-azul">0 seleccionadas</span></div>
+<div class="scroll"><table><thead><tr><th style="width:34px"><input type="checkbox" class="ck" id="todos" title="Seleccionar todas las que se ven"></th><th>Nombre completo</th><th>NIT / cédula</th><th>Correo</th></tr></thead><tbody id="gente"></tbody></table></div>
+<p style="font-size:12px;color:var(--muted);margin:6px 0 0">Solo usuarios <b>activos</b> y <b>con correo</b>. Si alguien usa un perfil, el permiso se le da al perfil.</p>
+<div id="m3"></div>
+<div class="pie"><button data-paso="2"><i class="ti ti-arrow-left"></i> Atrás</button><button class="pri" id="b3">Continuar <i class="ti ti-arrow-right"></i></button></div>
+</div>
+
+<!-- PASO 4 -->
+<div id="s4" style="display:none">
+<h2>Revise antes de aplicar</h2>
+<div id="resumen"></div>
+<div id="m4"></div>
+<div class="pie" id="pie4"><button data-paso="3"><i class="ti ti-arrow-left"></i> Atrás</button><button class="pri" id="bApl"><i class="ti ti-database-edit"></i> Aplicar en la base</button></div>
+</div>
+</div>
+</section>
+
+<!-- CONFIGURACIÓN › TIPOS DE TABLERO BI -->
+<section class="pant" id="pc">
+<div class="card">
+<p class="crumb">Configuración › Tipos de tablero BI</p>
+<h1><i class="ti ti-adjustments"></i>Tipos de tablero BI</h1>
+<p style="font-size:13px;color:var(--muted);margin:-6px 0 12px">Los tipos que se pueden escoger en Implementación › Tableros BI. «Tipo en la lista» es el texto exacto que se escribe en <code>parametros_web.PowerBiTableros</code> y que SAG Web busca; «Código de menú» es la opción de SAG Web que muestra ese tablero (cadena INF › INF2 › código).</p>
+<table><thead><tr><th style="width:70px">Orden</th><th>Nombre en el portal</th><th>Tipo en la lista</th><th>Código de menú</th><th>Activo</th><th></th></tr></thead><tbody id="tiposT"></tbody></table>
+<div style="border:1px dashed var(--borde);border-radius:6px;padding:10px;margin-top:10px">
+<b style="font-size:13px" id="frmT">Nuevo tipo</b>
+<div style="display:grid;grid-template-columns:1fr 1fr 140px auto;gap:10px;align-items:end;margin-top:6px">
+<div><label class="l req">Nombre en el portal</label><input id="tN" placeholder="BI Cartera"></div>
+<div><label class="l req">Tipo en la lista</label><input id="tT" placeholder="Cartera"></div>
+<div><label class="l req">Código de menú</label><input id="tC" placeholder="INF30"></div>
+<button id="tG">Guardar tipo</button></div>
+<div id="tE" style="font-size:13px;margin-top:6px"></div>
+</div>
+<p style="font-size:12px;color:var(--muted);margin:10px 0 0">Un tipo no se borra: se desactiva. Cambiar «Tipo en la lista» de un tipo ya usado haría que SAG Web deje de encontrar los tableros ya escritos; por eso, si ya se usó, ese campo no se puede editar.</p>
+</div>
+</section>
+</main>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+function ir(p){document.querySelectorAll('.pant').forEach(x=>x.classList.toggle('on',x.id===p));scrollTo(0,0)}
+document.addEventListener('click',e=>{const a=e.target.closest('[data-ir]');if(a){ir(a.dataset.ir);if(a.dataset.ir==='p2')paso(1)}});
+let pasoAct=1,conectado=false;
+const nombres=['Conexión','Tableros','Usuarios','Confirmar'];
+function paso(n){pasoAct=n;$('#pasos').innerHTML=nombres.map((t,i)=>`<div class="paso ${i+1===n?'on':i+1<n?'ok':''}"><b>${i+1<n?'<i class="ti ti-check"></i>':i+1}</b>${t}</div>`).join('');for(let i=1;i<=4;i++)$('#s'+i).style.display=i===n?'':'none';
+$('#conx').innerHTML=conectado&&n>1?`<div class="conx"><i class="ti ti-plug-connected" style="color:var(--ok)"></i><span>${$('#srv').value}</span><span>Base: <b>${$('#bd').value}</b></span><span>Compañía en la base: <b>TECNIFLUIDOS S.A.S.</b></span><span style="flex:1"></span><button class="sm" data-paso="1">Cambiar conexión</button></div>`:'';
+if(n===3)gente();if(n===4)resumen()}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-paso]');if(b)paso(+b.dataset.paso)});
+
+/* TIPOS (Configuración) */
+let tipos=[{orden:1,nombre:'BI Contable',tipo:'Contable',codigo:'INF21',activo:true,usado:true},{orden:2,nombre:'BI Comercial',tipo:'Comercial',codigo:'INF25',activo:true,usado:true},{orden:3,nombre:'BI Inventarios',tipo:'Inventario',codigo:'INF29',activo:true,usado:true}];
+let faltan=new Set(),edit=-1;
+function pintarTipos(){tipos.sort((x,y)=>x.orden-y.orden).forEach((t,i)=>t.orden=i+1);$('#tiposT').innerHTML=tipos.map((t,i)=>`<tr><td><button class="sm" data-up="${i}" title="Subir"><i class="ti ti-arrow-up"></i></button> <button class="sm" data-dn="${i}" title="Bajar"><i class="ti ti-arrow-down"></i></button></td><td>${t.nombre}</td><td><code>${t.tipo}</code></td><td><code>${t.codigo}</code></td><td><input type="checkbox" class="ck" data-act="${i}" ${t.activo?'checked':''}></td><td><button class="sm" data-ed="${i}"><i class="ti ti-pencil"></i> Editar</button></td></tr>`).join('');
+$('#tipo').innerHTML='<option value="">Seleccione…</option>'+tipos.filter(t=>t.activo).map(t=>`<option value="${t.tipo}" ${faltan.has(t.codigo)?'disabled':''}>${t.nombre}${faltan.has(t.codigo)?' — no disponible en esta base':''}</option>`).join('')}
+$('#tiposT').onclick=e=>{const u=e.target.closest('[data-up]'),d=e.target.closest('[data-dn]'),ed=e.target.closest('[data-ed]');
+if(u&&+u.dataset.up>0){const i=+u.dataset.up;[tipos[i].orden,tipos[i-1].orden]=[tipos[i-1].orden,tipos[i].orden];pintarTipos()}
+if(d&&+d.dataset.dn<tipos.length-1){const i=+d.dataset.dn;[tipos[i].orden,tipos[i+1].orden]=[tipos[i+1].orden,tipos[i].orden];pintarTipos()}
+if(ed){edit=+ed.dataset.ed;const t=tipos[edit];$('#frmT').textContent='Editar '+t.nombre;$('#tN').value=t.nombre;$('#tT').value=t.tipo;$('#tC').value=t.codigo;$('#tT').disabled=t.usado;$('#tE').innerHTML=t.usado?'<span style="color:var(--warn)">«Tipo en la lista» no se puede cambiar: ya hay tableros escritos con ese tipo.</span>':''}};
+$('#tiposT').onchange=e=>{const a=e.target.dataset.act;if(a!==undefined){tipos[+a].activo=e.target.checked;pintarTipos()}};
+$('#tG').onclick=()=>{const n=$('#tN').value.trim(),t=$('#tT').value.trim(),c=$('#tC').value.trim().toUpperCase();
+if(!n||!t||!c){$('#tE').innerHTML='<span style="color:var(--err)">Llene los tres campos.</span>';return}
+if(!/^INF\d+$/.test(c)){$('#tE').innerHTML='<span style="color:var(--err)">El código de menú debe ser de la forma INF y números (por ejemplo INF30).</span>';return}
+if(tipos.some((x,i)=>i!==edit&&(x.tipo.toLowerCase()===t.toLowerCase()||x.codigo===c))){$('#tE').innerHTML='<span style="color:var(--err)">Ya existe un tipo con ese texto o ese código de menú.</span>';return}
+if(edit>=0)Object.assign(tipos[edit],{nombre:n,tipo:t,codigo:c});else tipos.push({orden:tipos.length+1,nombre:n,tipo:t,codigo:c,activo:true,usado:false});
+edit=-1;$('#frmT').textContent='Nuevo tipo';['tN','tT','tC'].forEach(i=>{$('#'+i).value='';$('#'+i).disabled=false});$('#tE').innerHTML='<span style="color:var(--ok)">Tipo guardado.</span>';pintarTipos()};
+document.addEventListener('click',e=>{const a=e.target.closest('nav [data-ir]');if(a)document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('on',x===a))});
+
+/* PASO 1 */
+const ico={ok:'<i class="ti ti-circle-check ok"></i>',no:'<i class="ti ti-circle-x no"></i>',av:'<i class="ti ti-alert-triangle av"></i>'};
+$('#b1').onclick=()=>{$('#b1c').style.display='none';conectado=false;const f=[['srv','el servidor'],['bd','la base de datos'],['usu','el usuario SQL'],['pw','la contraseña']].find(([id])=>!$('#'+id).value.trim());
+if(f){$('#m1').innerHTML=`<div class="alert a-err">Escriba ${f[1]}.</div>`;return}
+if(/\s/.test($('#srv').value+$('#bd').value+$('#usu').value)){$('#m1').innerHTML='<div class="alert a-err">El servidor, la base y el usuario no llevan espacios.</div>';return}
+const bd=$('#bd').value.toUpperCase();
+if(bd==='MALA'){$('#m1').innerHTML='<div class="alert a-err">No se pudo entrar a la base «MALA»: revise el nombre, el usuario y la contraseña.</div>';return}
+faltan=new Set(bd==='SINMENU'?['INF29']:[]);const sinTabla=bd==='SINTABLA';
+const filas=[['ok','Conexión cifrada a la base'],
+[sinTabla?'no':'ok',sinTabla?'Falta la columna <code>PowerBiTableros</code> en <code>parametros_web</code>. Esta base no tiene los tableros BI instalados: hay que correr primero los scripts web que la crean.':'Tabla <code>parametros_web</code> con la columna <code>PowerBiTableros</code> (una sola fila)'],
+[sinTabla?'av':'ok',sinTabla?'No se pudo leer la lista de tableros':'Lista de tableros actual válida (1 tablero)'],
+['ok','Tabla de permisos <code>usuarios_permisos_web</code> y menú <code>Menu_Web</code>'],
+['ok','Opciones de menú <code>INF</code> e <code>INF2</code>'],
+...tipos.filter(t=>t.activo).map(t=>faltan.has(t.codigo)?['av',`No existe la opción de menú <code>${t.codigo}</code> (${t.nombre}): ese tipo no se podrá escoger en esta base.`]:['ok',`Opción de menú <code>${t.codigo}</code> (${t.nombre})`])];
+const bloquea=filas.some(r=>r[0]==='no');
+$('#m1').innerHTML=`<ul class="chk">${filas.map(r=>`<li>${ico[r[0]]}<span>${r[1]}</span></li>`).join('')}</ul>`+(bloquea?'<div class="alert a-err">No se puede continuar con esta base. No se escribió nada.</div>':'<div class="alert a-ok">Conexión lista. Todavía no se ha escrito nada en la base.</div>');
+if(!bloquea){conectado=true;$('#b1c').style.display=''}pintarTipos()};
+$('#b1c').onclick=()=>paso(2);
+
+/* PASO 2 */
+const actuales=[{tipo:'Comercial',url:'https://app.powerbi.com/view?r=eyJrIjoiOTFh...'}];
+function pintarActuales(){$('#actuales').innerHTML=actuales.length?actuales.map(a=>`<div class="tab"><span class="chip c-gris">${a.tipo}</span><a href="#" style="flex:1;color:var(--azul);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${a.url}</a><button class="sm"><i class="ti ti-eye"></i> Ver</button></div>`).join(''):'<p style="font-size:13px;color:var(--muted)">Esta base todavía no tiene tableros.</p>'}
+pintarActuales();
+let cola=[];
+function revisar(u){u=(u||'').trim().replace(/^["'<«]+|["'>»]+$/g,'').replace(/\s+/g,'');if(!u)return[u,'Pegue el enlace del tablero.'];if(u.startsWith('http://'))u='https://'+u.slice(7);if(!u.startsWith('https://'))return[u,'El enlace debe empezar por https://'];if(!/powerbi\.com/i.test(u))return[u,'No es un enlace de Power BI.'];if(!/\/view\?|\/reportembed\?/i.test(u))return[u,'Parece el enlace de EDICIÓN del informe. Use el de publicación (el que contiene /view?r=).'];if(!/[?&]r=/.test(u)&&!/reportembed/i.test(u))return[u,'Le falta el código del informe (r=...).'];return[u,null]}
+$('#bPrev').onclick=()=>{const[u,p]=revisar($('#url').value);if(p){$('#m2').innerHTML=`<div class="alert a-err">${p}</div>`;$('#prev').innerHTML='';return}$('#m2').innerHTML='';$('#prev').innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;color:var(--muted)">Vista previa: revise que se vea el tablero correcto.<button class="sm" onclick="document.getElementById('prev').innerHTML=''">Cerrar vista previa</button></div><iframe title="Vista previa del tablero" src="${u}" style="width:100%;height:420px;border:1px solid var(--borde);border-radius:8px;margin-top:6px" allowfullscreen></iframe>`};
+$('#bAdd').onclick=()=>{const t=$('#tipo').value;if(!t){$('#m2').innerHTML='<div class="alert a-err">Seleccione el tipo de tablero.</div>';return}const[u,p]=revisar($('#url').value);if(p){$('#m2').innerHTML=`<div class="alert a-err">${p}</div>`;return}
+if(cola.some(c=>c.tipo===t)){$('#m2').innerHTML=`<div class="alert a-err">Ya agregó un tablero ${t} en esta configuración. Quítelo de la lista si quiere cambiarlo.</div>`;return}
+const ya=actuales.some(a=>a.tipo===t);cola.push({tipo:t,url:u,acc:ya?'Reemplaza el enlace actual':'Nuevo'});$('#tipo').value='';$('#url').value='';$('#prev').innerHTML='';$('#m2').innerHTML=ya?`<div class="alert a-warn">La base ya tiene un tablero ${t}: se le cambiará solo el enlace. Los demás tableros no se tocan.</div>`:'';pintarCola()};
+function pintarCola(){$('#cola').innerHTML=cola.length?cola.map((c,i)=>`<div class="tab"><span class="chip ${c.acc==='Nuevo'?'c-ok':'c-warn'}">${c.tipo} · ${c.acc}</span><span style="flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.url}</span><button class="sm" data-q="${i}" title="Quitar"><i class="ti ti-x"></i></button></div>`).join(''):'<p style="font-size:13px;color:var(--muted);margin:0">Todavía no ha agregado tableros.</p>'}
+$('#cola').onclick=e=>{const b=e.target.closest('[data-q]');if(b){cola.splice(+b.dataset.q,1);pintarCola()}};
+
+/* PASO 3 */
+const personas=[["Ana María Gómez","1017234556","ana.gomez@tecnifluidos.com",["Comercial"]],["Carlos Restrepo","71345902","c.restrepo@tecnifluidos.com",[]],["Luisa Fernanda Ríos","43987120","lrios@tecnifluidos.com",[]],["Gerencia (perfil)","900123456","gerencia@tecnifluidos.com",["Comercial"]],["Jorge Iván Mejía","98765432","jmejia@tecnifluidos.com",[]],["Paula Andrea Zapata","1036654221","pzapata@tecnifluidos.com",[]],["Santiago Ospina","1152443009","sospina@tecnifluidos.com",[]]];
+const sel=new Set();
+const fmt=n=>n.replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+const fold=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\./g,'');
+function gente(){$('#dar').innerHTML=cola.map(c=>`<span class="chip c-azul">${c.tipo}</span>`).join(' ');filtrar()}
+function filtrar(){const q=fold($('#q').value.trim());const vis=personas.filter(p=>!q||fold(p.join(' ')).includes(q));$('#gente').innerHTML=vis.map(p=>`<tr><td><input type="checkbox" class="ck" data-p="${p[2]}" ${sel.has(p[2])?'checked':''}></td><td>${p[0]}</td><td>${fmt(p[1])}</td><td>${p[2]}</td></tr>`).join('')||'<tr><td colspan="4" style="color:var(--muted)">Ningún usuario coincide con la búsqueda.</td></tr>';$('#todos').checked=vis.length&&vis.every(p=>sel.has(p[2]));$('#cont').textContent=sel.size+' seleccionadas'}
+$('#q').oninput=filtrar;
+$('#gente').onchange=e=>{const c=e.target.dataset.p;if(!c)return;e.target.checked?sel.add(c):sel.delete(c);filtrar()};
+$('#todos').onchange=e=>{const q=fold($('#q').value.trim());personas.filter(p=>!q||fold(p.join(' ')).includes(q)).forEach(p=>e.target.checked?sel.add(p[2]):sel.delete(p[2]));filtrar()};
+$('#b3').onclick=()=>{$('#m3').innerHTML='';paso(4)};
+$('#b2').onclick=()=>{if(!cola.length){$('#m2b').innerHTML='<div class="alert a-err">Agregue al menos un tablero para continuar.</div>';return}$('#m2b').innerHTML='';paso(3)};
+
+/* PASO 4 */
+const cod=t=>(tipos.find(x=>x.tipo===t)||{}).codigo;
+function resumen(){$('#m4').innerHTML='';$('#pie4').innerHTML='<button data-paso="3"><i class="ti ti-arrow-left"></i> Atrás</button><button class="pri" id="bApl"><i class="ti ti-database-edit"></i> Aplicar en la base</button>';$('#bApl').onclick=confirmar;
+$('#resumen').innerHTML=`<table><tbody>
+<tr><td style="width:200px;color:var(--muted)">Base de datos</td><td><b>${$('#bd').value}</b> · ${$('#srv').value}</td></tr>
+<tr><td style="color:var(--muted)">1. Enlaces de tableros</td><td>${cola.length?cola.map(c=>`<div><span class="chip ${c.acc==='Nuevo'?'c-ok':'c-warn'}">${c.tipo}</span> ${c.acc}</div>`).join(''):'<span style="color:var(--muted)">No se cambian enlaces</span>'}<div style="font-size:12px;color:var(--muted);margin-top:4px">Los demás tableros de la base quedan igual.</div></td></tr>
+<tr><td style="color:var(--muted)">2. Permisos</td><td>${sel.size?`<b>${sel.size}</b> usuarios → ${cola.map(c=>c.tipo).map(t=>`${t} (INF › INF2 › ${cod(t)})`).join(', ')}<div style="font-size:12px;color:var(--muted);margin-top:4px">A quien ya tenga el permiso no se le duplica. No se quita ningún permiso.</div>`:'<span style="color:var(--muted)">No marcó usuarios: solo se escriben los enlaces</span>'}</td></tr>
+</tbody></table><div class="alert a-info">Las dos operaciones se hacen juntas: si una falla, no queda ninguna a medias.</div>`}
+function confirmar(){$('#m4').innerHTML=`<div class="velo"><div class="modal"><b style="font-size:15px"><i class="ti ti-alert-triangle" style="color:var(--warn)"></i> ¿Escribir en la base de datos?</b><p style="font-size:13px">Se va a escribir en <b>${$('#bd').value}</b>:</p><ul style="font-size:13px;margin:0 0 10px">${cola.map(c=>`<li>${c.tipo}: ${c.acc==='Nuevo'?'tablero nuevo':'se reemplaza su enlace'}</li>`).join('')}<li>Permisos a ${sel.size} usuario(s)</li></ul><p style="font-size:12px;color:var(--muted)">No se borra ningún tablero ni se quita ningún permiso.</p><div class="pie"><button id="mC">Cancelar</button><button class="pri" id="mO">Sí, escribir en la base</button></div></div></div>`;$('#mC').onclick=()=>$('#m4').innerHTML='';$('#mO').onclick=aplicar}
+function aplicar(){$('#m4').innerHTML=`<div class="alert a-ok"><b>Listo.</b> ${cola.length} tablero(s) escritos y ${sel.size} usuario(s) con acceso. Quedó registrado en la Auditoría del portal.</div>`;
+$('#pie4').innerHTML='<span class="nota">La conexión sigue abierta en esta pantalla.</span><button onclick="location.reload()">Terminar</button><button class="pri" id="bOtro"><i class="ti ti-plus"></i> Configurar otro tablero con la misma conexión</button>';
+$('#bOtro').onclick=()=>{cola.forEach(c=>{const a=actuales.find(x=>x.tipo===c.tipo);a?a.url=c.url:actuales.push({tipo:c.tipo,url:c.url})});cola=[];sel.clear();pintarActuales();pintarCola();paso(2)}}
+pintarTipos();paso(1);pintarCola();
+</script>
+</body>
+</html>

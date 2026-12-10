@@ -1,0 +1,173 @@
+{
+  "_comment": "Tabla de casos de normalizeDashboardUrl (ESPEC §5, CA-06). La usan api/src/tests/biDashboardLink.test.ts y las pruebas del frontend (dashboardLink.ts). error=null: el enlace es válido y url es el resultado exacto. error con texto: mensaje exacto; si url no es null, también se exige ese url; si url es null, no se exige el url devuelto. Propiedad de QA: los desarrolladores no la editan.",
+  "cases": [
+    {
+      "name": "enlace de publicación correcto",
+      "input": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "espacios, NBSP y caracteres invisibles en los extremos",
+      "input": "\u00A0  https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9 \u200B\uFEFF\t",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "comillas tipográficas en los extremos",
+      "input": "“https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9”",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "comillas simples en los extremos",
+      "input": "'https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9'",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "comillas dobles y simples tipográficas en los extremos",
+      "input": "\"‘https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9’\"",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "comillas angulares «» en los extremos",
+      "input": "«https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9»",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "signos < > en los extremos",
+      "input": "<https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9>",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "espacios y caracteres invisibles en medio del enlace",
+      "input": "https://app.powerbi. \u200Ccom/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xM\u00A0 \u2060TExLTExMTE\u200DtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "http se cambia por https",
+      "input": "http://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "error": null
+    },
+    {
+      "name": "enlace reportEmbed",
+      "input": "https://app.powerbi.com/reportEmbed?reportId=5b6f6e1a-0000-4000-8000-000000000000&autoAuth=true&ctid=22222222-2222-2222-2222-222222222222",
+      "url": "https://app.powerbi.com/reportEmbed?reportId=5b6f6e1a-0000-4000-8000-000000000000&autoAuth=true&ctid=22222222-2222-2222-2222-222222222222",
+      "error": null
+    },
+    {
+      "name": "dominio powerbi.com sin subdominio",
+      "input": "https://powerbi.com/view?r=abc",
+      "url": "https://powerbi.com/view?r=abc",
+      "error": null
+    },
+    {
+      "name": "/view? en mayúsculas",
+      "input": "https://app.powerbi.com/VIEW?r=abc",
+      "url": "https://app.powerbi.com/VIEW?r=abc",
+      "error": null
+    },
+    {
+      "name": "otros parámetros además de r",
+      "input": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9&pageName=ReportSection1",
+      "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9&pageName=ReportSection1",
+      "error": null
+    },
+    {
+      "name": "vacío",
+      "input": "",
+      "url": null,
+      "error": "Pegue el enlace del tablero."
+    },
+    {
+      "name": "solo espacios e invisibles",
+      "input": "  \u200B\u00A0 \uFEFF ",
+      "url": null,
+      "error": "Pegue el enlace del tablero."
+    },
+    {
+      "name": "solo comillas",
+      "input": "«»",
+      "url": null,
+      "error": "Pegue el enlace del tablero."
+    },
+    {
+      "name": "sin protocolo",
+      "input": "app.powerbi.com/view?r=abc",
+      "url": null,
+      "error": "El enlace debe empezar por https://"
+    },
+    {
+      "name": "protocolo ftp",
+      "input": "ftp://app.powerbi.com/view?r=abc",
+      "url": null,
+      "error": "El enlace debe empezar por https://"
+    },
+    {
+      "name": "otro dominio",
+      "input": "https://evil.example.com/view?r=abc",
+      "url": null,
+      "error": "No es un enlace de Power BI."
+    },
+    {
+      "name": "dominio que solo termina en powerbi.com",
+      "input": "https://notpowerbi.com/view?r=abc",
+      "url": null,
+      "error": "No es un enlace de Power BI."
+    },
+    {
+      "name": "powerbi.com como subdominio de otro dominio",
+      "input": "https://app.powerbi.com.evil.example/view?r=abc",
+      "url": null,
+      "error": "No es un enlace de Power BI."
+    },
+    {
+      "name": "usuario@host para disfrazar el dominio",
+      "input": "https://app.powerbi.com@evil.example/view?r=abc",
+      "url": null,
+      "error": "No es un enlace de Power BI."
+    },
+    {
+      "name": "http hacia otro dominio",
+      "input": "http://evil.example/view?r=abc",
+      "url": null,
+      "error": "No es un enlace de Power BI."
+    },
+    {
+      "name": "enlace de edición del informe",
+      "input": "https://app.powerbi.com/groups/me/reports/abc",
+      "url": "https://app.powerbi.com/groups/me/reports/abc",
+      "error": "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=)."
+    },
+    {
+      "name": "enlace de edición con sección",
+      "input": "https://app.powerbi.com/groups/me/reports/abc/ReportSection?experience=power-bi",
+      "url": null,
+      "error": "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=)."
+    },
+    {
+      "name": "/view? sin r",
+      "input": "https://app.powerbi.com/view?pageName=ReportSection1",
+      "url": null,
+      "error": "Le falta el código del informe (r=...)."
+    },
+    {
+      "name": "r vacío",
+      "input": "https://app.powerbi.com/view?r=",
+      "url": null,
+      "error": "Le falta el código del informe (r=...)."
+    },
+    {
+      "name": "comilla simple dentro del enlace",
+      "input": "https://app.powerbi.com/view?r=abc'def",
+      "url": null,
+      "error": "El enlace no puede tener comillas simples."
+    }
+  ]
+}

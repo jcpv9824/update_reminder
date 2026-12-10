@@ -1,0 +1,113 @@
+{
+  "_comment": "Ejemplos congelados del contrato (api/src/lib/biDashboardContract.ts). Datos ficticios. Los usan las pruebas de API y de frontend (CA-28).",
+  "databaseCheckOk": {
+    "databaseName": "DEMO-DB",
+    "checks": [
+      { "key": "connection", "status": "ok", "message": "Conexión cifrada a la base DEMO-DB." },
+      { "key": "parametros_web", "status": "ok", "message": "parametros_web con la columna PowerBiTableros." },
+      { "key": "dashboards_json", "status": "ok", "message": "Lista de tableros actual: 1 tablero(s)." },
+      { "key": "tables", "status": "ok", "message": "Tablas de usuarios, terceros, permisos y menú." },
+      { "key": "write_permissions", "status": "ok", "message": "El usuario de SQL puede escribir los tableros y los permisos." },
+      { "key": "container_menu_codes", "status": "ok", "message": "Opciones de menú INF e INF2." },
+      { "key": "menu_code:1", "status": "ok", "message": "Opción de menú INF21 (BI Contable)." },
+      { "key": "menu_code:2", "status": "ok", "message": "Opción de menú INF25 (BI Comercial)." },
+      { "key": "menu_code:3", "status": "warn", "message": "No existe la opción de menú INF29 (BI Inventarios): ese tipo no se podrá escoger en esta base." }
+    ],
+    "blocking": false,
+    "dashboards": [
+      { "id": 1, "tipo": "Comercial", "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9" }
+    ],
+    "fingerprint": "3f1c2a9d4b5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8",
+    "types": [
+      { "id": 1, "name": "BI Contable", "jsonType": "Contable", "menuCode": "INF21", "sortOrder": 1, "available": true },
+      { "id": 2, "name": "BI Comercial", "jsonType": "Comercial", "menuCode": "INF25", "sortOrder": 2, "available": true },
+      { "id": 3, "name": "BI Inventarios", "jsonType": "Inventario", "menuCode": "INF29", "sortOrder": 3, "available": false }
+    ]
+  },
+  "databaseCheckBlocking": {
+    "databaseName": "DEMO-DB",
+    "checks": [
+      { "key": "connection", "status": "ok", "message": "Conexión cifrada a la base DEMO-DB." },
+      { "key": "parametros_web", "status": "error", "message": "La tabla parametros_web no tiene la columna PowerBiTableros: esta base no tiene los tableros BI instalados. Corra primero los scripts web que la crean." },
+      { "key": "dashboards_json", "status": "error", "message": "No se pudo leer la lista de tableros." },
+      { "key": "tables", "status": "ok", "message": "Tablas de usuarios, terceros, permisos y menú." },
+      { "key": "write_permissions", "status": "ok", "message": "El usuario de SQL puede escribir los tableros y los permisos." },
+      { "key": "container_menu_codes", "status": "ok", "message": "Opciones de menú INF e INF2." },
+      { "key": "menu_code:1", "status": "ok", "message": "Opción de menú INF21 (BI Contable)." },
+      { "key": "menu_code:2", "status": "ok", "message": "Opción de menú INF25 (BI Comercial)." },
+      { "key": "menu_code:3", "status": "ok", "message": "Opción de menú INF29 (BI Inventarios)." }
+    ],
+    "blocking": true,
+    "dashboards": [],
+    "fingerprint": "",
+    "types": [
+      { "id": 1, "name": "BI Contable", "jsonType": "Contable", "menuCode": "INF21", "sortOrder": 1, "available": true },
+      { "id": 2, "name": "BI Comercial", "jsonType": "Comercial", "menuCode": "INF25", "sortOrder": 2, "available": true },
+      { "id": 3, "name": "BI Inventarios", "jsonType": "Inventario", "menuCode": "INF29", "sortOrder": 3, "available": true }
+    ]
+  },
+  "users": {
+    "users": [
+      { "id": 101, "name": "Ana María Gómez", "nit": "1.017.234.556", "email": "ana.gomez@ejemplo.com" },
+      { "id": 102, "name": "Carlos Restrepo", "nit": "71.345.902", "email": "c.restrepo@ejemplo.com" },
+      { "id": 103, "name": "Gerencia", "nit": "900.123.456-7", "email": "gerencia@ejemplo.com" }
+    ],
+    "truncated": false
+  },
+  "linkCheckValid": {
+    "normalizedUrl": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+    "formatOk": true,
+    "message": "Enlace válido.",
+    "reportName": "Tablero Demo",
+    "reachable": true
+  },
+  "linkCheckBadFormat": {
+    "normalizedUrl": "https://app.powerbi.com/groups/me/reports/abc",
+    "formatOk": false,
+    "message": "Parece el enlace de EDICIÓN del informe. Use el enlace de publicación (el que contiene /view?r=).",
+    "reachable": "unknown"
+  },
+  "applyRequest": {
+    "database": { "server": "sql.ejemplo.com,54103", "databaseName": "DEMO-DB", "username": "lector", "password": "no-es-real" },
+    "dashboards": [
+      { "typeId": 1, "url": "https://app.powerbi.com/view?r=eyJrIjoiMzMzMzMzMzMtMzMzMy0zMzMzLTMzMzMtMzMzMzMzMzMzMzMzIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9" },
+      { "typeId": 2, "url": "https://app.powerbi.com/view?r=eyJrIjoiNDQ0NDQ0NDQtNDQ0NC00NDQ0LTQ0NDQtNDQ0NDQ0NDQ0NDQ0IiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9" }
+    ],
+    "userIds": [101, 103],
+    "confirmationToken": "3f1c2a9d4b5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8"
+  },
+  "applyOk": {
+    "databaseName": "DEMO-DB",
+    "databaseChanged": true,
+    "dashboards": [ { "tipo": "Contable", "action": "added" }, { "tipo": "Comercial", "action": "replaced" } ],
+    "orderBefore": ["Comercial"],
+    "orderAfter": ["Contable", "Comercial"],
+    "permissionsInserted": 7,
+    "usersAffected": 2,
+    "auditRecorded": true
+  },
+  "applyStale": {
+    "error": "La lista de tableros de la base cambió desde que la revisó. No se cambió nada: pruebe la conexión de nuevo.",
+    "stage": "confirmation",
+    "databaseChanged": false,
+    "stale": true
+  },
+  "applyInvalidUsers": {
+    "error": "1 usuario(s) ya no están activos o no tienen correo. Vuelva a cargar la lista.",
+    "stage": "database",
+    "databaseChanged": false,
+    "invalidUserIds": [103]
+  },
+  "applyCommitUnknown": {
+    "error": "No fue posible confirmar si los tableros quedaron guardados (se perdió la conexión al confirmar). Pruebe la conexión de nuevo para revisar el estado antes de reintentar.",
+    "stage": "commit",
+    "databaseChanged": "unknown"
+  },
+  "types": {
+    "types": [
+      { "id": 1, "name": "BI Contable", "jsonType": "Contable", "menuCode": "INF21", "sortOrder": 1, "active": true, "used": true, "rowVersion": "AAAAAAAAB9E=" },
+      { "id": 2, "name": "BI Comercial", "jsonType": "Comercial", "menuCode": "INF25", "sortOrder": 2, "active": true, "used": false, "rowVersion": "AAAAAAAAB9I=" },
+      { "id": 3, "name": "BI Inventarios", "jsonType": "Inventario", "menuCode": "INF29", "sortOrder": 3, "active": false, "used": false, "rowVersion": "AAAAAAAAB9M=" }
+    ]
+  }
+}
