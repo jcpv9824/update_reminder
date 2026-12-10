@@ -4,6 +4,7 @@ import {
   BookOpenText,
   BriefcaseBusiness,
   CalendarPlus,
+  ChartColumn,
   CircleHelp,
   ClipboardList,
   Database,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Server,
   Settings,
+  SlidersHorizontal,
   PlugZap,
   ShieldCheck,
   Users,
@@ -74,6 +76,7 @@ export const MODULOS: ModuloMenu[] = [
       { ruta: "/admin/archivos-publicos", etiqueta: "Archivos Públicos", permiso: "implementation.public_files.view", Icono: FileImage },
       { ruta: "/implementacion/logo-compania", etiqueta: "Almacenamiento de archivos y logo", permiso: "implementation.company_logo.view", Icono: ImageUp },
       { ruta: "/implementacion/checklists", etiqueta: "Checklists", permiso: "implementation.checklists.view", Icono: ListChecks },
+      { ruta: "/implementacion/tableros-bi", etiqueta: "Tableros BI", permiso: "implementation.bi_dashboards.view", Icono: ChartColumn },
     ],
   },
   {
@@ -88,6 +91,7 @@ export const MODULOS: ModuloMenu[] = [
         ? [{ ruta: "/configuracion/que-hay-de-nuevo", etiqueta: "Qué hay de nuevo", permiso: "configuration.whats_new.view", Icono: Sparkles }]
         : []),
       { ruta: "/configuracion/checklists", etiqueta: "Checklists", permiso: "configuration.checklist_templates.view", Icono: ClipboardList },
+      { ruta: "/configuracion/tipos-tablero-bi", etiqueta: "Tipos de tablero BI", permiso: "configuration.bi_dashboard_types.view", Icono: SlidersHorizontal },
     ],
   },
   {

@@ -1,6 +1,6 @@
 # Especificación — Tableros BI y Tipos de tablero BI
 
-Versión 1.1 (2026-12-10; §15 aclara ambigüedades encontradas por QA y prevalece). Contrato de código: `api/src/lib/biDashboardContract.ts` (congelado).
+Versión 1.2 (2026-12-10; §15 y §16 prevalecen sobre lo anterior). Contrato de código: `api/src/lib/biDashboardContract.ts` (congelado).
 Mockup aprobado: `docs/tableros-bi/mockup_tableros_bi.html`. Plan: `docs/tableros-bi/PLAN_TABLEROS_BI.md`.
 Ejemplos de respuesta: `docs/tableros-bi/contract-examples.json` (los usan las pruebas de API **y** de frontend).
 
@@ -362,3 +362,18 @@ Título «Tipos de tablero BI». Tabla ordenada: «Orden» (botones «Subir»/«
 17. `auditRecorded:false` → aviso «Los tableros se aplicaron, pero no se pudo registrar la auditoría. Avise a un administrador.»
 18. `frontend/src/permissionModel.ts` (si existe un catálogo de permisos en el frontend) es del Dev Frontend: agregar las mismas 3 llaves de §9.
 19. En `databaseCheckBlocking` Inventario `available:true` es correcto (ese ejemplo solo prueba el bloqueo). Ganan los textos de la ESPEC sobre los del mockup.
+
+---
+
+## 16. Cambios v1.2 (revisión de seguridad + decisión de Juan Camilo, prevalecen)
+
+1. **Semilla de tipos = 4** (Juan Camilo, 2026-12-10; Shapethy queda fuera): (BI Contable, `Contable`, `INF21`, 1), (BI Comercial, `Comercial`, `INF25`, 2), (BI Citas, `Citas`, `INF26`, 3), (BI Inventarios, `Inventario`, `INF29`, 4). Evidencia: en `Menu_Web` de la base de pruebas `INF26` = «BI Citas» con `MenuMethod = Index?code=Citas`.
+2. **Enlace (hallazgo M1)** — `normalizeDashboardUrl`, además de §5/§15.3:
+   - Tras la limpieza, rechazar cualquier carácter fuera de `A-Za-z0-9-._~:/?#[]@!$&()*+,;=%` (en particular `"`, `<`, `>`, `\`, `` ` ``, `{`, `}`, `|`, `^` y todo carácter de control) → «El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI.» (la comilla simple conserva su mensaje propio de §5 paso 7, que se evalúa antes).
+   - Analizar con `new URL()`: con usuario/contraseña o puerto explícito → «No es un enlace de Power BI.»
+   - Las reglas de `/view?` y `/reportEmbed?` se evalúan sobre `pathname` (+ que exista query), nunca sobre el fragmento `#`. `r` se busca en `searchParams`.
+   - El valor devuelto y guardado es `parsed.href`.
+   - Mismo cambio en `frontend/src/pages/tablerosBi/dashboardLink.ts`; nuevos casos en `docs/tableros-bi/url-cases.json`.
+3. **`jsonType` (hallazgo B1)**: solo letras (incluye tildes y ñ), dígitos, espacio y `-_.()`, 1–50 → si no, el mensaje de §15.1.
+4. **COMMIT incierto (hallazgo B3)**: si `newJson` es igual al JSON leído al inicio, la relectura no prueba nada → 502 `databaseChanged:"unknown"` aunque coincida.
+5. Aceptados sin cambio (se documentan en el módulo): B2 (quien administra tipos define códigos `INF…`; la confirmación del paso 4 ya muestra los códigos), B4 (cuota de solicitudes compartida, como el logo), B5 (bloqueo de rango en `usuarios_permisos_web` durante la transacción), I1–I6.
