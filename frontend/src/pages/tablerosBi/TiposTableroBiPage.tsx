@@ -35,7 +35,7 @@ function normalizar(form: Formulario): Formulario {
 export function validarTipo(form: Formulario): string | null {
   const { name, jsonType, menuCode } = normalizar(form);
   if (!name || name.length > BI_LIMITS.maxTypeNameLength) return MENSAJES.name;
-  if (!jsonType || jsonType.length > BI_LIMITS.maxJsonTypeLength || /["'\\]/.test(jsonType)) return MENSAJES.jsonType;
+  if (!jsonType || jsonType.length > BI_LIMITS.maxJsonTypeLength || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 \-_.()]*$/.test(jsonType.normalize("NFC"))) return MENSAJES.jsonType;
   if (!BI_LIMITS.menuCodePattern.test(menuCode) || menuCode === "INF2") return MENSAJES.menuCode;
   return null;
 }

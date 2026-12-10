@@ -333,7 +333,7 @@ Título «Tipos de tablero BI». Tabla ordenada: «Orden» (botones «Subir»/«
 | CA-26 | La contraseña nunca va a `localStorage`/`sessionStorage`. | front |
 | CA-27 | Pantalla de tipos: lista, crear, editar, `used` deshabilita, subir/bajar llama `order`, desactivar llama `PATCH`. | front |
 | CA-28 | Contrato cruzado: los ejemplos de `contract-examples.json` pasan los tipos del API (prueba de API) y la pantalla los muestra (prueba de front). | API + front |
-| CA-29 | Migración 088: guardas, re-ejecutable, semilla de 3, permisos a `super_admin`, en el MANIFEST (prueba estática del texto). | API |
+| CA-29 | Migración 088: guardas, re-ejecutable, semilla de 4 (§16.1), permisos a `super_admin`, en el MANIFEST (prueba estática del texto). | API |
 | CA-30 | `npm run build` (api y frontend) sin errores. | ambos |
 
 ---
@@ -378,3 +378,11 @@ Título «Tipos de tablero BI». Tabla ordenada: «Orden» (botones «Subir»/«
 4. **COMMIT incierto (hallazgo B3)**: si `newJson` es igual al JSON leído al inicio, la relectura no prueba nada → 502 `databaseChanged:"unknown"` aunque coincida.
 5. Aceptados sin cambio (se documentan en el módulo): B2 (quien administra tipos define códigos `INF…`; la confirmación del paso 4 ya muestra los códigos), B4 (cuota de solicitudes compartida, como el logo), B5 (bloqueo de rango en `usuarios_permisos_web` durante la transacción), I1–I6.
 6. **Menú (corrige §9)**: «Tableros BI» va **justo antes** de «Checklists» en Implementación, y «Tipos de tablero BI» **justo antes** de «Checklists» en Configuración. Motivo: la prueba vigente CA-38 de Checklists (`ChecklistNavigation.test.tsx`) exige que Checklists sea la última opción de ambos módulos; así coincide además con el orden del catálogo de permisos.
+
+## 17. Cambios v1.3 (segunda revisión de seguridad, prevalecen)
+
+1. **Enlace (M-1)**: además de §16.2, rechazar `%22`, `%27`, `%3C`, `%3E`, `%5C`, `%60` (sin distinguir mayúsculas), en el texto limpio y en `parsed.href`, con el mensaje de caracteres no permitidos (la comilla simple literal conserva su mensaje). Motivo: el ERP podría decodificarlos.
+2. **Host (L-2)**: el `hostname` analizado debe cumplir `^[a-z0-9.-]+$` y no contener `..` → si no, «No es un enlace de Power BI.»
+3. **`jsonType` (L-1)**: se normaliza a NFC; solo letras latinas (`A-Z`, `a-z`, `ÁÉÍÓÚÜÑ`, minúsculas), dígitos, espacio y `-_.()`; debe empezar por letra o dígito. Mismo control en la pantalla de tipos.
+4. Aceptados sin cambio: I-1 (`r` sin distinguir mayúsculas, igual que `revisar_url_tablero`), I-2 (rutas `*/view` bajo powerbi.com), I-3 (tras un COMMIT incierto confirmado, conteos en 0).
+

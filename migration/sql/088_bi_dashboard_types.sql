@@ -1,5 +1,5 @@
 /* Portal SAG Web - 088. Tableros BI: maestro de tipos de tablero, SQL Server 2019 / compatibility 150.
-   Additive only: one new table, three permission keys and a three-row seed (only when the table is empty).
+   Additive only: one new table, three permission keys and a four-row seed (only when the table is empty).
    Rerunnable: an existing complete table is kept as is; missing permission keys or grants are added. */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;

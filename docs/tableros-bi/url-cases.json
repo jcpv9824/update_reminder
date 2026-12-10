@@ -9,7 +9,7 @@
     },
     {
       "name": "espacios, NBSP y caracteres invisibles en los extremos",
-      "input": "\u00A0  https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9 \u200B\uFEFF\t",
+      "input": "   https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9 ​﻿\t",
       "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
       "error": null
     },
@@ -45,7 +45,7 @@
     },
     {
       "name": "espacios y caracteres invisibles en medio del enlace",
-      "input": "https://app.powerbi. \u200Ccom/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xM\u00A0 \u2060TExLTExMTE\u200DtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
+      "input": "https://app.powerbi. ‌com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xM  ⁠TExLTExMTE‍tMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
       "url": "https://app.powerbi.com/view?r=eyJrIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwidCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9",
       "error": null
     },
@@ -87,7 +87,7 @@
     },
     {
       "name": "solo espacios e invisibles",
-      "input": "  \u200B\u00A0 \uFEFF ",
+      "input": "  ​  ﻿ ",
       "url": null,
       "error": "Pegue el enlace del tablero."
     },
@@ -311,6 +311,54 @@
       "name": "M1 devuelve parsed.href: segmentos .. resueltos",
       "input": "https://app.powerbi.com/groups/../view?r=abc",
       "url": "https://app.powerbi.com/view?r=abc",
+      "error": null
+    },
+    {
+      "name": "v1.3 %22 codificado",
+      "input": "https://app.powerbi.com/view?r=%22%3E%3Cscript%3E",
+      "url": null,
+      "error": "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI."
+    },
+    {
+      "name": "v1.3 %27 codificado",
+      "input": "https://app.powerbi.com/view?r=x%27onload=alert(1)",
+      "url": null,
+      "error": "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI."
+    },
+    {
+      "name": "v1.3 %3c en minúsculas",
+      "input": "https://app.powerbi.com/view?r=x%3cb",
+      "url": null,
+      "error": "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI."
+    },
+    {
+      "name": "v1.3 %5C codificado",
+      "input": "https://app.powerbi.com/view?r=x%5Cy",
+      "url": null,
+      "error": "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI."
+    },
+    {
+      "name": "v1.3 %60 codificado",
+      "input": "https://app.powerbi.com/view?r=x%60y",
+      "url": null,
+      "error": "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI."
+    },
+    {
+      "name": "v1.3 codificado en el fragmento",
+      "input": "https://app.powerbi.com/view?r=x#%22%3E%3Cimg",
+      "url": null,
+      "error": "El enlace tiene caracteres no permitidos. Cópielo de nuevo desde Power BI."
+    },
+    {
+      "name": "v1.3 host con etiqueta vacía",
+      "input": "https://evil.com%E3%80%82.powerbi.com/view?r=x",
+      "url": null,
+      "error": "No es un enlace de Power BI."
+    },
+    {
+      "name": "v1.3 %3D sigue permitido",
+      "input": "https://app.powerbi.com/view?r=abc%3D",
+      "url": "https://app.powerbi.com/view?r=abc%3D",
       "error": null
     }
   ]

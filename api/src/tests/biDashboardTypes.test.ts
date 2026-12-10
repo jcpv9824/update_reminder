@@ -212,6 +212,28 @@ describe("CA-18 crear", () => {
     expect(context.store.create).toHaveBeenCalledWith({ name: "BI Nuevo", jsonType, menuCode: "INF33" }, ACTOR.id);
   });
 
+  it.each([
+    ["marca combinante invisible (U+034F)", "Conta͏ble"],
+    ["selector de variación (U+FE0F)", "Contable️"],
+    ["solo marcas combinantes", "́́́"],
+    ["letras de ancho completo", "Ｃｏｎｔａｂｌｅ"],
+    ["o cirílica", "Cоntable"],
+    ["empieza por guion", "-Contable"],
+  ])("L-1 (§17.3) jsonType con %s → 400", async (_name, jsonType) => {
+    const context = setup();
+    const response = await context.handlers.create(req("POST", { name: "BI Nómina", jsonType, menuCode: "INF33" }));
+    expect(response.status).toBe(400);
+    expect(response.jsonBody).toMatchObject({ error: JSON_TYPE_MESSAGE });
+    expect(context.store.create).not.toHaveBeenCalled();
+  });
+
+  it("L-1 (§17.3) jsonType con tilde descompuesta se guarda en NFC", async () => {
+    const context = setup();
+    const response = await context.handlers.create(req("POST", { name: "BI Nómina", jsonType: "Nómina".normalize("NFD"), menuCode: "INF33" }));
+    expect(response.status).toBe(201);
+    expect(context.store.create).toHaveBeenCalledWith({ name: "BI Nómina", jsonType: "Nómina", menuCode: "INF33" }, ACTOR.id);
+  });
+
   it("B1 (§16.3) también al editar: jsonType con < → 400", async () => {
     const context = setup();
     const response = await context.handlers.update(req("PATCH", updateBody(typeTwo(), { jsonType: "Com<ercial" }), { id: "2" }));

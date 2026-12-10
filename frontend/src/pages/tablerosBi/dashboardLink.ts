@@ -21,6 +21,8 @@ export const DASHBOARD_URL_MESSAGES = {
 
 /** ESPEC §16.2: todo lo que no sea A-Za-z0-9-._~:/?#[]@!$&()*+,;=% (la comilla simple se trata aparte). */
 const DISALLOWED_URL_CHAR = /[^A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%']/;
+/** v1.3: los mismos caracteres escritos como %xx (" ' < > \ `) tampoco: el ERP podría decodificarlos. */
+const DISALLOWED_ESCAPE = /%(22|27|3c|3e|5c|60)/i;
 
 function cleanLink(raw: string): string {
   // Paso 1: invisibles fuera, NBSP→espacio, sin espacios (de los extremos ni internos)
@@ -62,7 +64,7 @@ export function normalizeDashboardUrl(raw: string): DashboardUrlResult {
 
   // §16.2 (M1): solo caracteres de URL. La comilla simple conserva su mensaje propio (al final).
   const hasQuote = url.includes("'");
-  if (!hasQuote && DISALLOWED_URL_CHAR.test(url)) return { url, error: DASHBOARD_URL_MESSAGES.chars };
+  if (!hasQuote && (DISALLOWED_URL_CHAR.test(url) || DISALLOWED_ESCAPE.test(url))) return { url, error: DASHBOARD_URL_MESSAGES.chars };
 
   let parsed: URL;
   try {
@@ -77,6 +79,7 @@ export function normalizeDashboardUrl(raw: string): DashboardUrlResult {
   }
   const host = parsed.hostname.toLowerCase();
   if (host !== "powerbi.com" && !host.endsWith(".powerbi.com")) return { url, error: DASHBOARD_URL_MESSAGES.notPowerBi };
+  if (!/^[a-z0-9.-]+$/.test(host) || host.includes("..")) return { url, error: DASHBOARD_URL_MESSAGES.notPowerBi };
 
   // Ruta y parámetros sin el fragmento #: nunca cuenta lo que venga después de #.
   const href = parsed.href;
@@ -87,6 +90,6 @@ export function normalizeDashboardUrl(raw: string): DashboardUrlResult {
   if (!isView && !(hasQuery && path.endsWith("/reportembed"))) return { url, error: DASHBOARD_URL_MESSAGES.edit };
   if (isView && !(rawQueryParam(beforeHash, "r") ?? "")) return { url, error: DASHBOARD_URL_MESSAGES.missingR };
   if (hasQuote) return { url, error: DASHBOARD_URL_MESSAGES.singleQuote };
-  if (DISALLOWED_URL_CHAR.test(href)) return { url, error: DASHBOARD_URL_MESSAGES.chars };
+  if (DISALLOWED_URL_CHAR.test(href) || DISALLOWED_ESCAPE.test(href)) return { url, error: DASHBOARD_URL_MESSAGES.chars };
   return { url: href, error: null };
 }
