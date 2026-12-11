@@ -1,6 +1,6 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api/client";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import AppLayout from "./components/AppLayout";
@@ -30,10 +30,15 @@ import InicioPage from "./pages/InicioPage";
 import { DEFAULT_ROLE_DEFINITIONS, type RoleDefinition } from "./permissionModel";
 import { hasPermissionForRoleIds } from "./permissionAccess";
 import { GUIDE_BUILDER_UI_ENABLED, WHATS_NEW_PROTOTYPE_ENABLED, WHATS_NEW_ENABLED } from "./featureFlags";
+import { checklistIndexQuery, initialChecklistFilters, templateIndexQuery } from "./pages/checklists/indexQueries";
 
 const DevPreview = import.meta.env.DEV ? lazy(() => import("./pages/queHayDeNuevo/DevPreview")) : null;
-const ChecklistTemplates = lazy(() => import("./pages/checklists/ChecklistTemplatesRoutes"));
-const ImplementationChecklists = lazy(() => import("./pages/checklists/ImplementationChecklistsRoutes"));
+const loadChecklistTemplates = () => import("./pages/checklists/ChecklistTemplatesRoutes");
+const loadImplementationChecklists = () => import("./pages/checklists/ImplementationChecklistsRoutes");
+const ChecklistTemplates = lazy(loadChecklistTemplates);
+const ImplementationChecklists = lazy(loadImplementationChecklists);
+const TablerosBi = lazy(() => import("./pages/tablerosBi/TablerosBiPage"));
+const TiposTableroBi = lazy(() => import("./pages/tablerosBi/TiposTableroBiPage"));
 // Literal Vite checks let the compiler discard these dynamic imports altogether when off.
 const LiveWhatsNew = import.meta.env.VITE_WHATS_NEW_ENABLED === "true" ? lazy(() => import("./pages/queHayDeNuevo/LivePages").then(m => ({ default: m.LiveWhatsNewPage }))) : null;
 const LiveConfig = import.meta.env.VITE_WHATS_NEW_ENABLED === "true" ? lazy(() => import("./pages/queHayDeNuevo/LivePages").then(m => ({ default: m.LiveConfigPage }))) : null;
@@ -69,6 +74,31 @@ function Protegido({ permiso, permisos, element }: { permiso?: string; permisos?
 function Enrutador() {
   const auth = useAuth();
   const location = useLocation();
+  const qc = useQueryClient();
+  const checklistUser = !auth.cargando ? auth.usuario : null;
+  const initialPath = useRef(location.pathname);
+  const prefetchedChecklistIndex = useRef(false);
+  useEffect(() => {
+    // Fetch static route code during session restoration; private data remains gated.
+    const path = location.pathname;
+    const load = /^\/configuracion\/checklists(?:\/|$)/.test(path) ? loadChecklistTemplates :
+      /^\/implementacion\/checklists(?:\/|$)/.test(path) ? loadImplementationChecklists : null;
+    if (load) void load().catch(() => { /* the route owns bundle-load errors */ });
+  }, [location.pathname]);
+  useEffect(() => {
+    if (!checklistUser || prefetchedChecklistIndex.current) return;
+    prefetchedChecklistIndex.current = true;
+    if (initialPath.current !== location.pathname || location.state?.checklistFlash || location.state?.templateNotice) return;
+    const path = location.pathname.replace(/\/$/, "");
+    const identity = `${checklistUser.id}:${[...checklistUser.roles].sort().join(",")}`;
+    // Custom roles retain the standard permission resolver and route gate.
+    if (!checklistUser.roles.includes("super_admin")) return;
+    if (path === "/implementacion/checklists") {
+      void qc.prefetchQuery(checklistIndexQuery(["implementation-checklists", identity], initialChecklistFilters(checklistUser.id, false)));
+    } else if (path === "/configuracion/checklists") {
+      void qc.prefetchQuery(templateIndexQuery(["checklist-templates", identity]));
+    }
+  }, [checklistUser, location.pathname, location.state, qc]);
   const requestedReturn = location.state?.returnTo;
   const reportReturn = WHATS_NEW_ENABLED && typeof requestedReturn === "string" && /^\/actualizaciones\/que-hay-de-nuevo\/reportes\/[A-Za-z0-9_-]+$/.test(requestedReturn) ? requestedReturn : "/";
   if (auth.cargando) return <div className="cargando">Cargando aplicación...</div>;
@@ -108,9 +138,11 @@ function Enrutador() {
           <Route path="admin/archivos-publicos" element={<Protegido permiso="implementation.public_files.view" element={<ArchivosPublicosAdminPage />} />} />
           <Route path="implementacion/logo-compania" element={<Protegido permiso="implementation.company_logo.view" element={<LogoCompaniaPage />} />} />
           <Route path="implementacion/checklists/*" element={<Protegido permiso="implementation.checklists.view" element={<Live><ImplementationChecklists /></Live>} />} />
+          <Route path="implementacion/tableros-bi" element={<Protegido permiso="implementation.bi_dashboards.view" element={<Live><TablerosBi /></Live>} />} />
           <Route path="alertas-correos" element={<Protegido permiso="configuration.alerts.view" element={<AlertasCorreosPage />} />} />
           <Route path="configuracion/conexiones" element={<Protegido permiso="configuration.integrations.view" element={<ConexionesPage />} />} />
           <Route path="configuracion/checklists/*" element={<Protegido permiso="configuration.checklist_templates.view" element={<Live><ChecklistTemplates /></Live>} />} />
+          <Route path="configuracion/tipos-tablero-bi" element={<Protegido permiso="configuration.bi_dashboard_types.view" element={<Live><TiposTableroBi /></Live>} />} />
           <Route path="auditoria" element={<Protegido permiso="visibility.audit.view" element={<AuditoriaPage />} />} />
           <Route path="usuarios" element={<Protegido permisos={["configuration.users.view", "configuration.roles.view"]} element={<UsuariosPage />} />} />
           <Route path="tablero" element={<Protegido permiso="visibility.dashboard.view" element={<DashboardPage />} />} />

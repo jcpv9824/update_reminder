@@ -37,6 +37,29 @@ export const SaveTemplateVersionSchema = z.object({
 
 export const TemplateIdParamsSchema = z.object({ id: TemplateEntityIdSchema }).strict();
 export const TemplateVersionParamsSchema = z.object({ id: TemplateEntityIdSchema, number: TemplateVersionNumberSchema }).strict();
+export const TemplateDefaultEnvironmentSchema = z.enum(["test", "production", "demo"]);
+export const ChecklistTemplateEnvironmentModeSchema = z.enum(["fixed", "ask", "none"]);
+const DefinitionPointSchema = TemplatePointInputSchema.omit({ id: true }).extend({
+  detail: z.string().trim().max(1000, "El detalle admite hasta 1000 caracteres.").nullable().optional()
+    .transform((value) => value || null),
+});
+export const TemplateDefinitionSchema = CreateTemplateSchema.extend({
+  environmentMode: ChecklistTemplateEnvironmentModeSchema.default("none"),
+  environment: TemplateDefaultEnvironmentSchema.nullable().default(null),
+  points: z.array(DefinitionPointSchema).min(1, "Agregue al menos un punto.").max(100, "La versión admite hasta 100 puntos."),
+}).strict().refine(({ environmentMode, environment }) => (environmentMode === "fixed") === (environment !== null), {
+  message: "Indique un ambiente solo si la plantilla usa un ambiente fijo.", path: ["environment"],
+});
+export const UpdateTemplateDefinitionSchema = TemplateDefinitionSchema.safeExtend({ rowVersion: TemplateRowVersionSchema }).strict();
+export type TemplateDefaultEnvironment = z.infer<typeof TemplateDefaultEnvironmentSchema>;
+export type ChecklistTemplateEnvironmentMode = z.infer<typeof ChecklistTemplateEnvironmentModeSchema>;
+export type TemplateDefinitionInput = z.infer<typeof TemplateDefinitionSchema>;
+export type UpdateTemplateDefinitionInput = z.infer<typeof UpdateTemplateDefinitionSchema>;
 export type CreateTemplateInput = z.infer<typeof CreateTemplateSchema>;
 export type TemplatePointInput = z.infer<typeof TemplatePointInputSchema>;
 export type SaveTemplateVersionInput = z.infer<typeof SaveTemplateVersionSchema>;
+
+export function describeTemplateEnvironment(defaultEnvironment: TemplateDefaultEnvironment | null, askEnvironmentOnCreate: boolean) {
+  const environmentMode: ChecklistTemplateEnvironmentMode = askEnvironmentOnCreate ? "ask" : defaultEnvironment === null ? "none" : "fixed";
+  return { environmentMode, environment: environmentMode === "fixed" ? defaultEnvironment : null };
+}

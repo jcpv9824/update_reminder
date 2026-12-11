@@ -1,9 +1,10 @@
-import { CreateTemplateSchema, SaveTemplateVersionSchema, TemplateVersionNumberSchema } from "./checklistTemplateSchemas";
+import { CreateTemplateSchema, SaveTemplateVersionSchema, TemplateVersionNumberSchema, type TemplateDefinitionInput } from "./checklistTemplateSchemas";
 
 export type TemplatePoint = { id: string; position: number; title: string; detail: string | null };
 export type TemplateVersionState = {
   id: string; number: number; status: "editing" | "current" | "frozen"; requiresEnvironment: boolean;
   uses: number; deleted: boolean; rowVersion: string | null; points: TemplatePoint[];
+  publishedAt?: string | null; publishedByName?: string | null;
 };
 export type TemplateState = { id: string; name: string; deleted: boolean; versions: TemplateVersionState[] };
 export type TemplateContext = { canManageTemplates: boolean; isSuperAdmin: boolean; newId(): string };
@@ -38,6 +39,44 @@ function getVersion(state: TemplateState, number: number): TemplateVersionState 
 }
 function requireEditing(version: TemplateVersionState): void {
   if (version.status !== "editing") throw new ChecklistTemplateError(409, "version_locked", "Esta versión está publicada y no se puede editar ni eliminar.");
+}
+
+function newPublishedVersion(ctx: TemplateContext, number: number, input: TemplateDefinitionInput): TemplateVersionState {
+  TemplateVersionNumberSchema.parse(number);
+  return { id: ctx.newId(), number, status: "current", requiresEnvironment: false, uses: 0, deleted: false, rowVersion: null,
+    points: input.points.map((point, index) => ({ id: ctx.newId(), position: index + 1, title: point.title, detail: point.detail })) };
+}
+
+export function createPublishedTemplate(ctx: TemplateContext, input: TemplateDefinitionInput): TemplateState {
+  requireAccess(ctx);
+  return { id: ctx.newId(), name: input.name, deleted: false, versions: [newPublishedVersion(ctx, 1, input)] };
+}
+
+export function editPublishedTemplate(ctx: TemplateContext, state: TemplateState, input: TemplateDefinitionInput) {
+  requireTemplate(ctx, state);
+  const next = clone(state);
+  next.name = input.name;
+  const current = active(next).find((v) => v.status === "current");
+  const content = [...(current?.points ?? [])].sort((a, b) => a.position - b.position);
+  const same = current && content.length === input.points.length && content.every(
+    (point, index) => point.title.trim() === input.points[index].title && (point.detail?.trim() || null) === input.points[index].detail);
+  if (same) return { next, published: undefined };
+  // Numbers remain unambiguous in historical audit events, even after retirement.
+  const published = newPublishedVersion(ctx, Math.max(0, ...next.versions.map((v) => v.number)) + 1, input);
+  if (current) current.status = "frozen";
+  next.versions.push(published);
+  return { next, published };
+}
+
+export function retireChecklistTemplateVersion(ctx: TemplateContext, state: TemplateState, number: number): TemplateState {
+  requireTemplate(ctx, state);
+  const target = getVersion(state, number);
+  if (target.status === "current") throw new ChecklistTemplateError(409, "version_locked", "No se puede retirar la versión vigente.");
+  // Only the version listing changes. The version and points stay in SQL
+  // because existing checklists may still reference them.
+  const result = clone(state);
+  result.versions.find((v) => v.id === target.id)!.deleted = true;
+  return result;
 }
 
 /** CA-33 / RN-30,31: uniqueness uses only nondeleted templates, no ownership. */

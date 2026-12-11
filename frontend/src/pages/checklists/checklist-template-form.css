@@ -1,0 +1,9 @@
+.checklist-template-form { max-width: 980px; }
+.checklist-template-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.checklist-template-form > fieldset > input { max-width: 36rem; }
+.checklist-template-form .checklist-template-environments { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0 12px; }
+.checklist-template-environments legend { color: var(--color-text); font-weight: 600; margin-bottom: 6px; }
+.checklist-template-form .checklist-template-choice { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.checklist-template-choice input { width: auto; margin: 0; }
+.checklist-template-form .checklist-template-detail-toggle { padding: 0; margin-top: 5px; border: 0; background: transparent; color: var(--color-primary); text-decoration: underline; }
+.checklist-template-form > .acciones-formulario { margin-top: 16px; }

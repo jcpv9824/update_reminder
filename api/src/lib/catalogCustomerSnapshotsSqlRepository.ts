@@ -60,6 +60,8 @@ export interface CatalogCustomerSnapshotsReadScope {
   includeSagDirectory?: boolean;
   /** Trusted V2 Novedades GET only. Its eligibility never relies on SAG matches. */
   erpAutocomplete?: boolean;
+  /** Checklist picker: authorized ERP publications only, without a SAG dependency. */
+  erpOnly?: boolean;
 }
 
 export interface CatalogReconciledDirectoryRow {
@@ -277,7 +279,7 @@ export function mapCatalogCustomerSnapshots(
   return result;
 }
 
-const readSnapshots = (v2: boolean, erpAutocomplete = false) => `
+const readSnapshots = (v2: boolean, erpAutocomplete = false, erpOnly = false) => `
   SET NOCOUNT ON;
   DECLARE @now datetime2(3)=SYSUTCDATETIME();
   DECLARE @eligible TABLE (
@@ -296,7 +298,9 @@ const readSnapshots = (v2: boolean, erpAutocomplete = false) => `
     CASE WHEN b.source_role='erp-customers' THEN p.database_name ELSE b.display_name END,
     b.source_role,
     CASE WHEN ready.snapshot_key IS NULL THEN 'unavailable'
-         WHEN h.attempt_status='succeeded' AND h.attempted_at<=@now AND r.verified_until>@now THEN 'verified' ELSE 'stale' END,
+         WHEN h.attempt_status='succeeded' AND h.attempted_at<=@now
+           ${erpOnly ? "AND r.attempt_ordinal=h.attempt_ordinal AND (r.verified_until>@now OR (@environment='qa' AND DB_NAME()=N'PortalSAGWeb-TEST'))" : "AND r.verified_until>@now"}
+           THEN 'verified' ELSE 'stale' END,
     ready.snapshot_key,
     CASE WHEN ready.snapshot_key IS NOT NULL THEN r.observed_at END,
     CASE WHEN ready.snapshot_key IS NULL THEN 0 ELSE r.expected_rows END,
@@ -307,11 +311,13 @@ const readSnapshots = (v2: boolean, erpAutocomplete = false) => `
   LEFT JOIN settings.catalog_customer_revision_heads AS h ON h.catalog_source_key=b.catalog_source_key
   LEFT JOIN core.catalog_customer_source_revisions AS r ON r.catalog_source_key=b.catalog_source_key AND r.revision_key=h.revision_key
   CROSS APPLY (VALUES (CASE WHEN r.sealed_at IS NOT NULL AND r.sealed_at<=@now AND r.match_key_version=@matchKeyVersion
+    ${erpOnly ? "AND r.observed_at<=@now" : ""}
     AND b.validated_profile_version=p.row_version AND r.profile_version=p.row_version AND r.binding_version=b.row_version
     AND p.active=1 AND p.status='active' AND p.encrypt_connection=1 AND p.password_configured=1
     ${v2 ? "AND EXISTS(SELECT 1 FROM @observedHeads captured WHERE captured.source_key=b.catalog_source_key AND captured.revision_key=r.revision_key)" : ""}
     THEN r.revision_key END)) AS ready(snapshot_key)
   WHERE b.portal_environment=@environment AND b.source_state='active'
+    ${erpOnly ? "AND b.source_role='erp-customers'" : ""}
     ${v2 ? "AND (b.source_role='sag-admin' OR EXISTS(SELECT 1 FROM @observedAllowed authorized WHERE authorized.source_id=LOWER(CONVERT(char(36),b.source_id))))" : ""}
     -- A first failed attempt still represents an authorized unavailable source.
     AND (b.source_role='sag-admin' OR (b.source_role='erp-customers'
@@ -346,6 +352,9 @@ const readSnapshots = (v2: boolean, erpAutocomplete = false) => `
   ${erpAutocomplete ? "WHERE e.source_role='erp-customers' AND @pickerHit=0" : ""};
 `;
 
+export const catalogChecklistErpSnapshotsSql = readSnapshots(false, false, true);
+export const catalogChecklistErpAutocompleteSql = readSnapshots(false, true, true);
+
 // V2 does not certify negative Web presence; the Novedades suggestions only
 // exclude those negatives and never include SAG-only records. Reuse the exact
 // live authorization and verified-head guard without materializing the graph.
@@ -364,13 +373,14 @@ export const catalogErpAutocompleteSql = `
 export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnapshotsReadScope,
   transaction?: sql.Transaction): Promise<CatalogDirectoryInput> {
   const allowed = normalizedAuthorizedSources(scope);
-  const v2 = scope.includeSagDirectory === true;
-  const erpAutocomplete = v2 && scope.erpAutocomplete === true;
-  if (v2 && (typeof scope.actorId !== "string" || !scope.actorId.trim() || scope.actorId.length > 128 ||
+  const v2 = !scope.erpOnly && scope.includeSagDirectory === true;
+  const checklistAutocomplete = scope.erpOnly === true && scope.erpAutocomplete === true && !!transaction;
+  const erpAutocomplete = (v2 && scope.erpAutocomplete === true) || checklistAutocomplete;
+  if ((v2 || checklistAutocomplete) && (typeof scope.actorId !== "string" || !scope.actorId.trim() || scope.actorId.length > 128 ||
       /\p{C}/u.test(scope.actorId))) fail();
   if (!allowed.size && !v2) return mapCatalogCustomerSnapshots(scope, [], [], []);
   const memoKey = erpAutocomplete && !scope.sourcePriorityById && !scope.preferredSourceByCustomer
-    ? JSON.stringify([scope.environment, scope.actorId, scope.matchKeyVersion, [...allowed].sort()])
+    ? JSON.stringify([checklistAutocomplete ? "checklists" : "novedades", scope.environment, scope.actorId, scope.matchKeyVersion, [...allowed].sort()])
     : null;
   // This cache supplies row bodies, never evidence of an authorized source or
   // a fresh head. Bodies are never shared between actors; every transaction
@@ -389,12 +399,13 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
           .input("selectedSourceIds", sql.NVarChar(sql.MAX), null);
       }
       if (erpAutocomplete) request.input("pickerFingerprint", sql.VarBinary(32), memo?.stamp ?? null);
-      const result = await request.query(erpAutocomplete ? catalogErpAutocompleteSql : v2 ? `
+      const result = await request.query(checklistAutocomplete ? catalogChecklistErpAutocompleteSql :
+        erpAutocomplete ? catalogErpAutocompleteSql : v2 ? `
         ${catalogReconciledIdentitySql}
         ${readSnapshots(true)}
         SELECT customer_id,customer_name AS display_name,source_record_id AS sag_record_id,sag_only FROM @observedIdentity;
         SELECT @observedSagReady AS sag_ready,@observedPartial AS partial;
-      ` : readSnapshots(false));
+      ` : scope.erpOnly ? catalogChecklistErpSnapshotsSql : readSnapshots(false));
       const expectsGraph = v2 && !erpAutocomplete;
       if (!Array.isArray(result.recordsets) || result.recordsets.length !== (expectsGraph ? 5 : erpAutocomplete ? 4 : 3) ||
           !result.recordsets.every(Array.isArray)) fail();
@@ -433,8 +444,11 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
     return transaction ? await read(new sql.Request(transaction))
       : v2 ? await runSqlTransaction(transaction => read(new sql.Request(transaction)))
       : await read((await getSqlPool()).request());
-  } catch {
+  } catch (error) {
     if (memoKey) pickerMemo.delete(memoKey);
+    // The checklist endpoint classifies timeout/unavailable but never serializes driver errors.
+    if (scope.erpOnly && typeof error === "object" && error && "code" in error &&
+      (error.code === "ETIMEOUT" || error.code === "ESOCKET" || error.code === "ENOTOPEN")) throw error;
     // Driver errors and internal comparison material are never exposed or logged here.
     fail();
   }

@@ -1,6 +1,6 @@
 import { api, type ApiError } from "../../api/client";
 import type { SaveVersion, TemplateDetail, TemplateSummary, VersionDetail } from "./types";
-import type { ChecklistDetail, ChecklistList, CreateChecklist, SaveChecklist, RichDoc, Evidence } from "./types";
+import type { ChecklistDetail, ChecklistFilters, ChecklistHistoryItem, ChecklistList, CreateChecklist, SaveChecklist, RichDoc, Evidence } from "./types";
 const base = "/configuration/checklist-templates";
 /** Shared client keeps machine error in data.error. Do not display it as Spanish prose. */
 export function checklistMessage(error: unknown): string {
@@ -28,19 +28,21 @@ export function checklistNotesForSave(doc: RichDoc | null): RichDoc | null {
   if (!doc) return null;
   const visit = (node: RichDoc): RichDoc => {
     const { src: _src, ...imageAttrs } = node.attrs ?? {};
-    return { ...node, ...(node.type === "image" && node.attrs ? { attrs: imageAttrs } : {}), ...(node.content ? { content: node.content.map(visit) } : {}) };
+    return { ...node, ...((node.type === "image" || node.type === "inlineImage") && node.attrs ? { attrs: imageAttrs } : {}), ...(node.content ? { content: node.content.map(visit) } : {}) };
   };
   return visit(doc);
 }
 const saveBody = (body: SaveChecklist): SaveChecklist => ({ ...body, points: body.points.map(p => ({ ...p, notes: checklistNotesForSave(p.notes) })) });
 export const checklistsApi = {
-  list: (filters: { status?: string; q?: string; page?: number } = {}) => api.get<ChecklistList>(`${checklistsBase}?${new URLSearchParams(Object.entries(filters).filter(([,v]) => v !== undefined && v !== "").map(([k,v]) => [k, String(v)]))}`),
+  list: (filters: ChecklistFilters = {}) => api.get<ChecklistList>(`${checklistsBase}?${new URLSearchParams(Object.entries(filters).filter(([,v]) => v !== undefined && v !== "").map(([k,v]) => [k, String(v)]))}`),
   clients: async (q: string, signal?: AbortSignal) => {
     if ((q.match(/\p{L}/gu)?.length ?? 0) < 3) return [];
     const response = await api.get<{ items: { id: string; name: string }[] }>(`${checklistsBase}/client-search?${new URLSearchParams({ q: q.trim() })}`, { signal });
     return response.items.slice(0, 20).map(c => ({ id: c.id, label: c.name }));
   },
   create: (body: CreateChecklist) => api.post<ChecklistDetail>(checklistsBase, body),
+  client: (id: string) => api.get<{ id: string; name: string }>(`${checklistsBase}/erp-client/${encodeURIComponent(id)}`),
+  history: (id: string) => api.get<{ items: ChecklistHistoryItem[] }>(`${checklistsBase}/${encodeURIComponent(id)}/history`),
   detail: (id: string) => api.get<ChecklistDetail>(`${checklistsBase}/${encodeURIComponent(id)}`),
   save: (id: string, body: SaveChecklist) => api.put<ChecklistDetail>(`${checklistsBase}/${encodeURIComponent(id)}`, saveBody(body)),
   complete: (id: string, body: SaveChecklist) => api.post<ChecklistDetail>(`${checklistsBase}/${encodeURIComponent(id)}/complete`, saveBody(body)),

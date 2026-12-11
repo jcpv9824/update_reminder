@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { runSqlTransaction } from "./sqlTransaction";
 import { writeSqlAuditLog } from "./auditSqlWriter";
 import { resolveChecklistErpClient } from "./checklistErpClients";
-import { ChecklistError, checkCombination, decideEnvironment, mayWriteChecklist, preparePointSave, type ChecklistDuplicate } from "./checklistDomain";
+import { ChecklistError, checkCombination, decideTemplateEnvironment, mayWriteChecklist, preparePointSave, type ChecklistDuplicate } from "./checklistDomain";
 import { readChecklist, requireChecklistView, type ChecklistActor } from "./checklistSqlRepository";
 import type { CreateChecklistInput, SaveChecklistInput } from "./checklistRequestSchemas";
 import { validateRichDoc, RICH_LIMITS } from "./whatsNewRichText";
@@ -15,6 +15,13 @@ const missing = () => new ChecklistError(404, "not_found", "No se encontró el c
 const forbidden = () => new ChecklistError(403, "forbidden", "Solo el responsable o un superadministrador puede modificar el checklist.");
 const stateConflict = () => new ChecklistError(409, "checklist_locked", "El checklist no está en el estado requerido.");
 const stale = () => new ChecklistError(409, "stale", "Alguien guardó este checklist mientras usted lo editaba. Copie lo que necesite y recargue.");
+const noteImageMaxBytes = 5_000_000;
+function historicNoteImageIds(raw: string | null | undefined): Set<string> {
+  if (!raw) return new Set();
+  try {
+    return new Set(validateRichDoc(JSON.parse(raw), "medio", RICH_LIMITS.jsonChars.nota).imageFileIds.map(id => id.toLowerCase()));
+  } catch { return new Set(); }
+}
 
 // Same template-first serialization as version publishing/withdrawal. Creation
 // and reopening serialize the absence check as well as the eventual change.
@@ -59,15 +66,18 @@ export async function createChecklist(actor: ChecklistActor, input: CreateCheckl
     const client = await resolveChecklistErpClient({ ...actor, canCreate: actor.canCreate || actor.isSuperAdmin }, input.clientId, tx);
     await lockTemplate(tx, input.templateId);
     const { recordset } = await tx.request().input("templateId", sql.UniqueIdentifier, input.templateId).query<{
-      versionId: string; requiresEnvironment: boolean;
+      versionId: string; requiresEnvironment: boolean; defaultEnvironment: NonNullable<CreateChecklistInput["environment"]> | null; askEnvironmentOnCreate: boolean;
     }>(`
-      SELECT v.id AS versionId,v.requires_environment AS requiresEnvironment
+      SELECT v.id AS versionId,v.requires_environment AS requiresEnvironment,
+        t.default_environment AS defaultEnvironment,t.ask_environment_on_create AS askEnvironmentOnCreate
       FROM implementation.checklist_template_versions v
       JOIN implementation.checklist_templates t ON t.id=v.template_id AND t.deleted_at IS NULL
       WHERE v.template_id=@templateId AND v.status='current' AND v.deleted_at IS NULL;`);
     const version = recordset[0];
     if (!version) throw new ChecklistError(400, "template_not_current", "Seleccione una plantilla con versión vigente");
-    const environment = decideEnvironment(version.requiresEnvironment, input.environment);
+    // requiresEnvironment remains part of the immutable version FK. The
+    // locked template metadata alone determines the environment of a new row.
+    const environment = decideTemplateEnvironment(version.defaultEnvironment, version.askEnvironmentOnCreate, input.environment);
     const target = { clientId: client.id, templateId: input.templateId, environment };
     const matching = await duplicates(tx, client.id, input.templateId, environment);
     checkCombination(target, matching, { confirmDuplicate: input.confirmDuplicate });
@@ -76,16 +86,16 @@ export async function createChecklist(actor: ChecklistActor, input: CreateCheckl
       .input("clientName", sql.NVarChar(200), client.name).input("templateId", sql.UniqueIdentifier, input.templateId)
       .input("versionId", sql.UniqueIdentifier, version.versionId).input("requiresEnvironment", sql.Bit, version.requiresEnvironment)
       .input("environment", sql.VarChar(12), environment).input("actor", sql.NVarChar(150), actor.id).query(`
-        DECLARE @owner bigint=(SELECT user_key FROM security.users WHERE source_id=@actor AND active=1);
-        IF @owner IS NULL THROW 53579,N'Inactive checklist actor.',1;
+        DECLARE @creator bigint=(SELECT user_key FROM security.users WHERE source_id=@actor AND active=1);
+        IF @creator IS NULL THROW 53579,N'Inactive checklist actor.',1;
         INSERT implementation.implementation_checklists(id,client_id,client_name_snapshot,template_id,version_id,requires_environment,environment,owner_user_id,created_by)
-          VALUES(@id,@clientId,@clientName,@templateId,@versionId,@requiresEnvironment,@environment,@owner,@owner);
+          VALUES(@id,@clientId,@clientName,@templateId,@versionId,@requiresEnvironment,@environment,@creator,@creator);
         INSERT implementation.implementation_checklist_points(checklist_id,template_point_id,version_id,position)
           SELECT @id,id,@versionId,position FROM implementation.checklist_template_points
           WHERE version_id=@versionId AND deleted_at IS NULL;
         IF @@ROWCOUNT=0 THROW 53580,N'Published checklist version has no points.',1;
       `);
-    await audit(tx, actor, id, "checklist_created", { templateId: input.templateId, clientId: client.id, versionId: version.versionId });
+    await audit(tx, actor, id, "checklist_created", { templateId: input.templateId, clientId: client.id, versionId: version.versionId, ownerId: actor.id, environment });
     if (input.confirmDuplicate && matching.some(({ status }) => status === "completed")) await audit(tx, actor, id, "checklist_duplicate_confirmed");
     // The actor receives their own create result per API-03, even when a role
     // was granted only create; this does not grant subsequent read access.
@@ -103,14 +113,15 @@ export async function saveChecklist(actor: ChecklistActor, id: string, input: Sa
     if (!mayWriteChecklist(actor, current.ownerId)) throw forbidden();
     if (current.rowVersion.toString("base64") !== input.rowVersion) throw stale();
     if (current.status !== "in_progress") throw stateConflict();
-    const points = (await tx.request().input("id", sql.UniqueIdentifier, id).query<{ pointId: string }>(
-      "SELECT template_point_id AS pointId FROM implementation.implementation_checklist_points WHERE checklist_id=@id ORDER BY position;",
+    const points = (await tx.request().input("id", sql.UniqueIdentifier, id).query<{ pointId: string; notesJson: string | null }>(
+      "SELECT template_point_id AS pointId,notes_json AS notesJson FROM implementation.implementation_checklist_points WHERE checklist_id=@id ORDER BY position;",
     )).recordset;
     const ordered = preparePointSave(points.map(({ pointId }) => pointId.toLowerCase()), input.points, complete);
+    const previousNotes = new Map(points.map(({ pointId, notesJson }) => [pointId.toLowerCase(), notesJson]));
     const evidence = (await tx.request().input("id", sql.UniqueIdentifier, id).query<{
-      id: string; pointId: string; status: "saved" | "pending"; kind: string; createdBy: string; verifiedAt: Date | null;
+      id: string; pointId: string; status: "saved" | "pending"; kind: string; createdBy: string; verifiedAt: Date | null; sizeBytes: number | null;
     }>(`
-      SELECT e.id,e.template_point_id AS pointId,e.status,e.kind,u.source_id AS createdBy,e.verified_at AS verifiedAt
+      SELECT e.id,e.template_point_id AS pointId,e.status,e.kind,u.source_id AS createdBy,e.verified_at AS verifiedAt,TRY_CONVERT(int,e.size_bytes) AS sizeBytes
       FROM implementation.implementation_checklist_evidence e WITH(UPDLOCK,HOLDLOCK)
       JOIN security.users u ON u.user_key=e.created_by WHERE e.checklist_id=@id AND e.deleted_at IS NULL;
     `)).recordset;
@@ -141,14 +152,19 @@ export async function saveChecklist(actor: ChecklistActor, id: string, input: Sa
         const rich = validateRichDoc(notes, "medio", RICH_LIMITS.jsonChars.nota);
         if (rich.plainText.length > RICH_LIMITS.plainText.compacto) throw new Error("Notes text exceeds the limit");
         if (rich.mentionUserIds.length || rich.attachmentFileIds.length) throw new Error("Unsupported node");
+        const historicIds = historicNoteImageIds(previousNotes.get(point.pointId));
         for (const fileId of rich.imageFileIds) {
           const key = fileId.toLowerCase();
           const row = evidenceById.get(key);
           if (!row || row.kind !== "image" || row.pointId.toLowerCase() !== point.pointId ||
               remove.has(key) || (row.status !== "saved" && !promote.has(key))) throw new Error("Conflicting image");
+          if (!historicIds.has(key) && (row.sizeBytes === null || !Number.isInteger(row.sizeBytes) || row.sizeBytes < 1 || row.sizeBytes > noteImageMaxBytes)) {
+            throw new ChecklistError(400, "invalid_notes", "Las imágenes dentro de las notas deben pesar como máximo 5 MB.");
+          }
         }
         return { ...point, notesJson: rich.isEmpty ? null : JSON.stringify(rich.doc) };
-      } catch {
+      } catch (error) {
+        if (error instanceof ChecklistError) throw error;
         throw new ChecklistError(400, "invalid_notes", "El contenido o las imágenes de las notas no son válidos.");
       }
     });
@@ -177,7 +193,9 @@ export async function saveChecklist(actor: ChecklistActor, id: string, input: Sa
           completed_at=CASE WHEN @complete=1 THEN @now ELSE completed_at END,
           completed_by=CASE WHEN @complete=1 THEN @who ELSE completed_by END WHERE id=@id;
       `);
-    await audit(tx, actor, id, complete ? "checklist_completed" : "checklist_saved");
+    await audit(tx, actor, id, complete ? "checklist_completed" : "checklist_saved", {
+      checkedCount: ordered.filter(p => p.checked).length, pointCount: ordered.length,
+    });
     if (promote.size) await audit(tx, actor, id, "checklist_evidence_added", { evidenceIds: [...promote] });
     if (remove.size) await audit(tx, actor, id, "checklist_evidence_removed", { evidenceIds: [...remove] });
     return readChecklist(actor, id, tx);

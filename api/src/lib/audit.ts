@@ -4,6 +4,7 @@ import type { AuditLog } from "../types/models";
 type AuditRule =
   | "scalar"
   | "scalarArray"
+  | "checklistCount"
   | { object: AuditSchema }
   | { array: AuditRule };
 type AuditSchema = Record<string, AuditRule>;
@@ -167,8 +168,8 @@ const refreshFields = fields("date", "windowStart", "windowEnd", "created", "upd
 
 const ACTION_METADATA_SCHEMAS: Record<string, AuditSchema> = {
   checklist_created: fields("templateId", "clientId", "versionId"),
-  checklist_saved: fields(),
-  checklist_completed: fields(),
+  checklist_saved: { checkedCount: "checklistCount", pointCount: "checklistCount" },
+  checklist_completed: { checkedCount: "checklistCount", pointCount: "checklistCount" },
   checklist_reopened: fields(),
   checklist_deleted: fields(),
   checklist_duplicate_confirmed: fields(),
@@ -258,6 +259,15 @@ const ACTION_METADATA_SCHEMAS: Record<string, AuditSchema> = {
   company_storage_configuration_requested: fields("logoRequested", "confirmed"),
   company_storage_configuration_failed: fields("stage", "status"),
   company_storage_configured: fields("logoUpdated", "assetKind", "bytes", "previousLogoCount", "changedFieldCount", "keysChanged"),
+  bi_dashboards_apply_requested: { typeIds: "scalarArray", dashboardCount: "scalar", userCount: "scalar" },
+  bi_dashboards_apply_failed: fields("stage", "status", "databaseChanged", "userCount"),
+  bi_dashboards_applied: {
+    dashboards: { array: { object: fields("tipo", "action") } },
+    userCount: "scalar", permissionsInserted: "scalar", targets: "scalar",
+  },
+  bi_dashboard_type_created: fields("typeId", "name", "jsonType", "menuCode", "active"),
+  bi_dashboard_type_updated: fields("typeId", "name", "jsonType", "menuCode", "active"),
+  bi_dashboard_types_reordered: { typeIds: "scalarArray" },
 };
 
 const SECRET_CONTENT_PATTERNS = [
@@ -280,6 +290,8 @@ function sanitizeScalar(value: unknown): string | number | boolean | null | unde
 
 function sanitizeByRule(value: unknown, rule: AuditRule): unknown {
   if (rule === "scalar") return sanitizeScalar(value);
+  if (rule === "checklistCount") return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100
+    ? value : undefined;
   if (rule === "scalarArray") {
     if (!Array.isArray(value)) return undefined;
     return value.slice(0, 200).map(sanitizeScalar).filter((item) => item !== undefined);

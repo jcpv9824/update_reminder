@@ -1,7 +1,7 @@
 import { app, type HttpRequest, type HttpResponseInit } from "@azure/functions";
 import { z } from "zod";
 import { ChecklistTemplateError } from "../lib/checklistTemplateDomain";
-import { CreateTemplateSchema, SaveTemplateVersionSchema, TemplateIdParamsSchema, TemplateVersionParamsSchema } from "../lib/checklistTemplateSchemas";
+import { TemplateDefinitionSchema, UpdateTemplateDefinitionSchema, SaveTemplateVersionSchema, TemplateIdParamsSchema, TemplateVersionParamsSchema } from "../lib/checklistTemplateSchemas";
 import type { ChecklistTemplateActor, ChecklistTemplateService } from "../lib/checklistTemplateService";
 import { createChecklistTemplateService } from "../lib/checklistTemplateService";
 import { createChecklistTemplateSqlStore } from "../lib/checklistTemplateSqlWriteRepository";
@@ -39,12 +39,11 @@ export function registerChecklistTemplateRoutes(deps: ChecklistTemplateHandlerDe
   const handlers = createChecklistTemplateHandlers(deps);
   app.http("checklistTemplatesCollection", { route: "configuration/checklist-templates", authLevel: "anonymous", methods: ["GET", "POST"],
     handler: (req) => req.method === "GET" ? handlers.list(req) : handlers.create(req) });
-  app.http("checklistTemplatesResource", { route: "configuration/checklist-templates/{id}", authLevel: "anonymous", methods: ["GET", "DELETE"],
-    handler: (req) => req.method === "GET" ? handlers.get(req) : handlers.remove(req) });
-  app.http("checklistTemplateVersionsCreate", { route: "configuration/checklist-templates/{id}/versions", authLevel: "anonymous", methods: ["POST"], handler: handlers.createVersion });
-  app.http("checklistTemplateVersionResource", { route: "configuration/checklist-templates/{id}/versions/{number}", authLevel: "anonymous", methods: ["GET", "PUT", "DELETE"],
-    handler: (req) => req.method === "GET" ? handlers.getVersion(req) : req.method === "PUT" ? handlers.saveVersion(req) : handlers.removeVersion(req) });
-  app.http("checklistTemplateVersionPublish", { route: "configuration/checklist-templates/{id}/versions/{number}/publish", authLevel: "anonymous", methods: ["POST"], handler: handlers.publishVersion });
+  app.http("checklistTemplatesResource", { route: "configuration/checklist-templates/{id}", authLevel: "anonymous", methods: ["GET", "PUT", "DELETE"],
+    handler: (req) => req.method === "GET" ? handlers.get(req) : req.method === "PUT" ? handlers.update(req) : handlers.remove(req) });
+  app.http("checklistTemplateHistory", { route: "configuration/checklist-templates/{id}/history", authLevel: "anonymous", methods: ["GET"], handler: handlers.history });
+  app.http("checklistTemplateVersionResource", { route: "configuration/checklist-templates/{id}/versions/{number}", authLevel: "anonymous", methods: ["GET", "DELETE"],
+    handler: (req) => req.method === "GET" ? handlers.getVersion(req) : handlers.removeVersion(req) });
 }
 export function createChecklistTemplateHandlers(deps: ChecklistTemplateHandlerDependencies) {
   const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -67,8 +66,10 @@ export function createChecklistTemplateHandlers(deps: ChecklistTemplateHandlerDe
   const noBody = async (req: HttpRequest) => z.object({}).strict().parse(await json(req));
   return {
     list: wrap(async (_req, actor) => ({ items: await deps.service.list(actor) })),
-    create: wrap(async (req, actor) => deps.service.create(actor, CreateTemplateSchema.parse(await json(req))), 201),
+    create: wrap(async (req, actor) => deps.service.create(actor, TemplateDefinitionSchema.parse(await json(req))), 201),
+    update: wrap(async (req, actor) => deps.service.update(actor, id(req), UpdateTemplateDefinitionSchema.parse(await json(req)))),
     get: wrap(async (req, actor) => deps.service.get(actor, id(req))),
+    history: wrap(async (req, actor) => ({ items: await deps.service.history(actor, id(req)) })),
     remove: wrap(async (req, actor) => { await noBody(req); await deps.service.remove(actor, id(req)); }, 204, true),
     createVersion: wrap(async (req, actor) => { await noBody(req); return deps.service.createVersion(actor, id(req)); }, 201),
     getVersion: wrap(async (req, actor) => { const p = version(req); return deps.service.getVersion(actor, p.id, p.number); }),

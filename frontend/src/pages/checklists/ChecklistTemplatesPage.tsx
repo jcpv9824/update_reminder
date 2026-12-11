@@ -1,22 +1,37 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { ClipboardList, Plus, Trash2 } from "lucide-react";
-import { templatesApi } from "./api";
-import { basePath, Breadcrumb, ChecklistDialog, ErrorNotice, Loading, useRefreshTemplates, useTemplateKeys } from "./components";
-import type { TemplateSummary } from "./types";
-const normalize = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-/** P04 / RN-30–35. API-20 returns the complete small template catalog; search is local. */
+import { Link, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ClipboardList, Plus } from "lucide-react";
+import { basePath, Breadcrumb, ErrorNotice, Loading, useTemplateKeys } from "./components";
+import { templateDate, templateEnvironmentPolicyLabel } from "./templateAuthoringApi";
+import { templateIndexQuery } from "./indexQueries";
+
+const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 export default function ChecklistTemplatesPage() {
-  const keys = useTemplateKeys(); const refresh = useRefreshTemplates(); const navigate = useNavigate();
-  const list = useQuery({ queryKey: [...keys, "list"], queryFn: templatesApi.list });
-  const [query, setQuery] = useState(""); const [create, setCreate] = useState(false); const [name, setName] = useState(""); const [validation, setValidation] = useState(""); const [deleting, setDeleting] = useState<TemplateSummary | null>(null);
-  const creation = useMutation({ mutationFn: () => templatesApi.create(name), onSuccess: async t => { await refresh(); navigate(`${basePath}/${t.id}`); } });
-  const deletion = useMutation({ mutationFn: () => templatesApi.remove(deleting!.id), onSuccess: async () => { setDeleting(null); await refresh(); } });
-  function closeCreate() { if (!creation.isPending) { setCreate(false); setName(""); setValidation(""); creation.reset(); } }
-  return <><Breadcrumb /><section className="tarjeta"><header className="checklists-heading"><h1><ClipboardList aria-hidden="true" size={22} />Plantillas de checklist</h1><label className="checklists-search"><span className="sr-only">Buscar plantilla</span><input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar plantilla" /></label><button className="primario" onClick={() => setCreate(true)}><Plus size={16} aria-hidden="true" /> Nueva plantilla</button></header>
-    {list.isPending ? <Loading /> : list.error ? <><ErrorNotice error={list.error} /><button onClick={() => list.refetch()}>Reintentar</button></> : <div className="checklists-table"><table aria-label="Plantillas de checklist"><thead><tr><th>Plantilla</th><th>Versión vigente</th><th>Usos</th><th>Creada</th><th>Acciones</th></tr></thead><tbody>{list.data.items.filter(t => normalize(t.name).includes(normalize(query.trim()))).map(t => <tr key={t.id}><td>{t.name}</td><td>{t.currentVersion === null ? "Sin publicar" : `v${t.currentVersion}.0`}</td><td>{t.uses}</td><td>{new Date(t.createdAt).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}</td><td><Link to={`${basePath}/${t.id}`}>Abrir</Link>{t.canDelete && t.uses === 0 && <button className="checklists-icon" aria-label={`Eliminar plantilla ${t.name}`} onClick={() => { deletion.reset(); setDeleting(t); }}><Trash2 size={15} aria-hidden="true" /></button>}</td></tr>)}</tbody></table>{list.data.items.length === 0 && <p>Aún no hay plantillas. Cree la primera con Nueva plantilla.</p>}{list.data.items.length > 0 && !list.data.items.some(t => normalize(t.name).includes(normalize(query.trim()))) && <p>No hay plantillas con esa búsqueda.</p>}</div>}
-    </section>{create && <ChecklistDialog title="Nueva plantilla" close={closeCreate} busy={creation.isPending}><form onSubmit={e => { e.preventDefault(); if (!name.trim()) { setValidation("Escriba el nombre de la plantilla"); return; } if (name.trim().length <= 150) creation.mutate(); }}><p>Se crea con la versión 1.0 en edición.</p><label htmlFor="checklist-template-name">Nombre</label><input id="checklist-template-name" data-autofocus maxLength={150} value={name} disabled={creation.isPending} onChange={e => { setName(e.target.value); setValidation(""); }} />{validation && <p role="alert" className="alerta alerta-error">{validation}</p>}<ErrorNotice error={creation.error} /><div className="acciones-formulario"><button type="button" onClick={closeCreate} disabled={creation.isPending}>Cancelar</button><button className="primario" disabled={creation.isPending}>Crear plantilla</button></div></form></ChecklistDialog>}
-    {deleting && <ChecklistDialog title="Eliminar plantilla" close={() => setDeleting(null)} busy={deletion.isPending}><p>¿Eliminar la plantilla «{deleting.name}»? Se conservará su historial. Solo se puede eliminar si no tiene usos.</p><ErrorNotice error={deletion.error} /><div className="acciones-formulario"><button disabled={deletion.isPending} onClick={() => setDeleting(null)}>Cancelar</button><button className="peligro" disabled={deletion.isPending} onClick={() => deletion.mutate()}>Eliminar plantilla</button></div></ChecklistDialog>}
-  </>;
+  const keys = useTemplateKeys(); const location = useLocation();
+  const [search, setSearch] = useState("");
+  const list = useQuery(templateIndexQuery(keys));
+  const notice = typeof location.state?.templateNotice === "string" ? location.state.templateNotice : "";
+  const visible = list.data?.items.filter(template => normalize(template.name).includes(normalize(search.trim()))) ?? [];
+
+  return <><Breadcrumb /><section className="tarjeta">
+    <header className="checklists-heading">
+      <h1><ClipboardList aria-hidden="true" size={22} />Plantillas de checklist</h1>
+      <label className="checklists-search"><span className="sr-only">Buscar plantilla</span><input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar plantilla" /></label>
+      <Link className="boton primario" to={`${basePath}/nueva`}><Plus size={16} aria-hidden="true" /> Nueva plantilla</Link>
+    </header>
+    {notice && <p className="alerta alerta-exito" role="status">{notice}</p>}
+    {list.isPending ? <Loading /> : list.isError ? <><ErrorNotice error={list.error} /><button onClick={() => list.refetch()}>Reintentar</button></> : <>
+      <div className="checklists-table"><table aria-label="Plantillas de checklist"><thead><tr>
+        <th>Plantilla</th><th>Ambiente</th><th>Versión vigente</th><th>Checklists que la usan</th><th>Actualizada</th><th>Acciones</th>
+      </tr></thead><tbody>{visible.map(template => <tr key={template.id}>
+        <td>{template.name}</td><td>{templateEnvironmentPolicyLabel(template)}</td>
+        <td>{template.currentVersion !== null ? `v${template.currentVersion}.0` : "Revisión pendiente"}</td><td>{template.uses}</td>
+        <td>{templateDate(template.updatedAt ?? template.createdAt)}</td><td><Link aria-label={`Editar ${template.name}`} to={`${basePath}/${template.id}`}>Editar</Link></td>
+      </tr>)}</tbody></table></div>
+      {!list.data.items.length && <p>Aún no hay plantillas. Cree la primera con Nueva plantilla.</p>}
+      {!!list.data.items.length && !visible.length && <p>No hay plantillas con esa búsqueda.</p>}
+    </>}
+  </section></>;
 }

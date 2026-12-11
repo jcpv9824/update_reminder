@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { selectChecklistErpClients } from "../lib/checklistErpClients";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { findChecklistErpClients, resolveChecklistErpClient, selectChecklistErpClients } from "../lib/checklistErpClients";
 import type { CatalogDirectoryInput, CatalogErpCustomer } from "../lib/catalogCustomerDirectory";
 
 const row = (id: string, officialName: string): CatalogErpCustomer => ({
@@ -17,7 +17,36 @@ const catalog: CatalogDirectoryInput = {
   sagOnlyCustomers: [{ customerId: "sag-only", name: "Pólux de SAG Admin" }],
 };
 
+const contracts = vi.hoisted(() => ({ read: vi.fn(), allowed: vi.fn(), tx: {} }));
+vi.mock("../lib/catalogCustomerSnapshotsSqlRepository", () => ({ readSqlCatalogCustomerSnapshots: contracts.read }));
+vi.mock("../lib/catalogSourceAccessSqlRepository", () => ({ readAuthorizedCatalogSourceIdsInTransaction: contracts.allowed }));
+vi.mock("../lib/sqlTransaction", () => ({ runSqlTransaction: (work: (tx: unknown) => unknown) => work(contracts.tx) }));
+afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+
 describe("Selección de clientes ERP de Checklists", () => {
+  it("C1 busca y resuelve por la misma publicación ERP autorizada aunque SAG Admin no esté disponible", async () => {
+    vi.stubEnv("PORTAL_SAG_ENVIRONMENT", "qa");
+    vi.stubEnv("PORTAL_CATALOG_MATCH_KEY_VERSION", "1");
+    vi.stubEnv("PORTAL_CATALOG_CLIENTS_READ_ENABLED", "true");
+    vi.stubEnv("PORTAL_CATALOG_DIRECTORY_V2_ENABLED", "true");
+    contracts.allowed.mockResolvedValue(catalog.allowedSourceIds);
+    contracts.read.mockResolvedValue(catalog);
+    const actor = { id: "operator", canCreate: true };
+    expect(await findChecklistErpClients(actor, { q: "Pólux" })).toContainEqual({ id: "opaque-id-zzz", name: "Comercial Pólux" });
+    const transaction = {} as Parameters<typeof resolveChecklistErpClient>[2];
+    await expect(resolveChecklistErpClient(actor, "opaque-id-zzz", transaction)).resolves.toEqual({ id: "opaque-id-zzz", name: "Comercial Pólux" });
+    expect(contracts.read.mock.calls).toEqual([[
+      { environment: "qa", matchKeyVersion: 1, allowedSourceIds: catalog.allowedSourceIds, erpOnly: true, actorId: actor.id, erpAutocomplete: true }, contracts.tx,
+    ], [
+      { environment: "qa", matchKeyVersion: 1, allowedSourceIds: catalog.allowedSourceIds, erpOnly: true }, transaction,
+    ]]);
+    contracts.read.mockResolvedValue({ ...catalog, erp: [] });
+    await expect(findChecklistErpClients(actor, { q: "Pólux" })).rejects.toMatchObject({ status: 503, error: "erp_unavailable", details: { reason: "no_verified_publication" } });
+    contracts.read.mockRejectedValue(Object.assign(new Error("private driver details"), { code: "ETIMEOUT" }));
+    await expect(findChecklistErpClients(actor, { q: "Pólux" })).rejects.toMatchObject({
+      status: 503, message: "Se agotó el tiempo de espera al consultar el catálogo ERP. Intente de nuevo.", details: { reason: "timeout" },
+    });
+  });
   it("CA-02 busca dentro del nombre sin distinguir tildes ni mayúsculas, limita a 20 y devuelve solo id y nombre", () => {
     const results = selectChecklistErpClients(catalog, { search: "pOL" });
     expect(results).toHaveLength(20);

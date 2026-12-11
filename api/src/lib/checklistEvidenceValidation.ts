@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ChecklistError } from "./checklistDomain";
 import { fileExtension, inspectPublicInlineFile } from "./publicDownloadFiles";
+import { officeContainerMatches } from "./officeZipContainer";
 export type ChecklistEvidenceBinaryKind = "image" | "video" | "file";
 export type ChecklistEvidenceKind = ChecklistEvidenceBinaryKind | "link" | "text";
 /** RN-40 defaults and hard ceilings. Optional environment values may lower a
@@ -35,6 +36,13 @@ export const ChecklistEvidenceJsonSchema = z.discriminatedUnion("kind", [
     try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) && !!url.hostname && !url.username && !url.password; } catch { return false; }
   }, "Use un enlace http o https válido, sin credenciales.") }).strict(),
 ]);
+export function assertChecklistDocument(name: string, bytes: Buffer) {
+  const extension = fileExtension(name);
+  if (extension === ".pdf" && bytes.length >= 8 && bytes.subarray(0, 5).toString("ascii") === "%PDF-") return;
+  if (extension === ".docx" && officeContainerMatches(bytes, "word/document.xml")) return;
+  if (extension === ".xlsx" && officeContainerMatches(bytes, "xl/workbook.xml")) return;
+  throw invalid();
+}
 export function validateChecklistEvidenceJson(input: unknown, env: NodeJS.ProcessEnv = process.env) {
   const result = ChecklistEvidenceJsonSchema.parse(input);
   const limit = configuredLimit(env[`CHECKLIST_EVIDENCE_${result.kind.toUpperCase()}_MAX_CHARS`], textCeiling);

@@ -149,6 +149,25 @@ describe("customer catalog published snapshots", () => {
     await expect(readSqlCatalogCustomerSnapshots(qa, tx)).rejects.toThrow("inconsistente");
     expect(sentFingerprint()).toBeNull();
   });
+  it("P8 checklists never consults SAG and reloads if the eligible ERP head changes", async () => {
+    sqlMocks.input.mockReturnThis();
+    const options = { ...scope, actorId: "checklists-memo", erpAutocomplete: true, erpOnly: true };
+    const stamp = Buffer.alloc(32, 2);
+    const result = (cache_hit: boolean, header = headers[0], rows = [records[0]], fingerprint = stamp) =>
+      ({ recordsets: [[{ fingerprint, cache_hit }], [header], rows, []] });
+    const tx = {} as never;
+    sqlMocks.query.mockResolvedValueOnce(result(false)).mockResolvedValueOnce(result(true, headers[0], []))
+      .mockResolvedValueOnce(result(false, { ...headers[0], revision_state: "unavailable", observed_at: null, expected_rows: 0 }, [], Buffer.alloc(32, 3)));
+    await readSqlCatalogCustomerSnapshots(options, tx);
+    expect((await readSqlCatalogCustomerSnapshots(options, tx)).erp[0].customers[0].customerId).toBe(publicId);
+    expect(sqlMocks.input.mock.calls.filter(([name]) => name === "pickerFingerprint").at(-1)?.[2]).toEqual(stamp);
+    expect((await readSqlCatalogCustomerSnapshots(options, tx)).erp[0].customers).toEqual([]);
+    const statement = sqlMocks.query.mock.calls.at(-1)?.[0] as string;
+    expect(statement).toContain("AND b.source_role='erp-customers'");
+    expect(statement).toContain("r.attempt_ordinal=h.attempt_ordinal");
+    expect(statement).toContain("(@environment='qa' AND DB_NAME()=N'PortalSAGWeb-TEST')");
+    expect(statement).not.toContain("core.catalog_sag_customer_directory_rows");
+  });
   it("joins matching protected tokens by scope without exposing the original value, token or SAG records", () => {
     const input = mapCatalogCustomerSnapshots(scope, headers, records, coverage);
     const page = buildCatalogCustomerDirectory(input);

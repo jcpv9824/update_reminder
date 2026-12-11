@@ -15,6 +15,8 @@ const ruta = (id: string) => `/whats-new/files/${encodeURIComponent(id)}`;
 export type PrivateImageReader = (id: string, signal: AbortSignal) => Promise<Blob>;
 const defaultImageReader: PrivateImageReader = (id, signal) => api.getBlob(ruta(id), { signal });
 export const PrivateImageReaderContext = createContext<PrivateImageReader>(defaultImageReader);
+/** Only checklist evidence opts into drop and full-size read-only preview. */
+export const ChecklistMediaContext = createContext(false);
 export const tiposImagenPrivada = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 export const tiposDocumentoPrivado = ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 export const aceptaDocumentoPrivado = [...tiposDocumentoPrivado, ".pdf", ".docx", ".xlsx"].join(",");
@@ -76,6 +78,7 @@ function limitarAncho(width: number) {
 
 function VistaImagenPrivada({ node, editor, extension, getPos, updateAttributes }: NodeViewProps) {
   const reader = useContext(PrivateImageReaderContext);
+  const checklistMedia = useContext(ChecklistMediaContext);
   const id = node.attrs.fileId;
   const [attempt, setAttempt] = useState(0);
   const [media, setMedia] = useState<{ id: string; url?: string; attempt: number }>();
@@ -114,8 +117,11 @@ function VistaImagenPrivada({ node, editor, extension, getPos, updateAttributes 
   return <NodeViewWrapper as={Marco} className={`qhdn-imagen-privada${inline ? " qhdn-imagen-en-linea" : ""}${permiteAlLado ? " qhdn-imagen-privada-con-accion" : ""}`} contentEditable={false}>
     {!valido(id) ? <span>Imagen no disponible.</span> : media?.id !== id || media.attempt !== attempt ? <span role="status">Cargando imagen…</span>
       : media.url ? <Marco className="qhdn-imagen-marco" style={ancho === undefined ? { maxWidth: `min(100%, ${MAX_ANCHO_INICIAL_IMAGEN}px)` } : undefined}>
-        <img ref={imagen} src={media.url} alt={texto} loading="lazy" width={ancho}
-          onLoad={() => setAnchoNatural(anchoBase())} />
+        {editor.isEditable || !checklistMedia ? <img ref={imagen} src={media.url} alt={texto} loading="lazy" width={ancho}
+          onLoad={() => setAnchoNatural(anchoBase())} /> :
+          <a href={media.url} target="_blank" rel="noopener noreferrer" aria-label={texto ? `Abrir imagen: ${texto}` : "Abrir imagen en tamaño completo"}>
+            <img ref={imagen} src={media.url} alt={texto} loading="lazy" width={ancho} onLoad={() => setAnchoNatural(anchoBase())} />
+          </a>}
         {editor.isEditable && <button type="button" className="qhdn-imagen-redimensionar" role="slider"
           aria-label={texto ? `Redimensionar imagen: ${texto}` : "Redimensionar imagen"}
           title="Arrastra o usa las flechas para cambiar el ancho"

@@ -8,7 +8,7 @@ import { ChecklistTemplateError } from "../lib/checklistTemplateDomain";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const actor = { id: "user", email: "user@example.invalid", canManageTemplates: true, isSuperAdmin: false };
-const service = { list: vi.fn(), create: vi.fn(), get: vi.fn(), remove: vi.fn(), createVersion: vi.fn(), getVersion: vi.fn(), saveVersion: vi.fn(), publishVersion: vi.fn(), removeVersion: vi.fn() };
+const service = { list: vi.fn(), create: vi.fn(), update: vi.fn(), get: vi.fn(), history: vi.fn(), remove: vi.fn(), createVersion: vi.fn(), getVersion: vi.fn(), saveVersion: vi.fn(), publishVersion: vi.fn(), removeVersion: vi.fn() };
 function req(method: string, body?: unknown, params: Record<string, string> = { id, number: "1" }) {
   return new HttpRequest({ method, url: "https://qa.invalid/api/configuration/checklist-templates", params,
     ...(body === undefined ? {} : { body: { string: JSON.stringify(body) } }) });
@@ -49,10 +49,20 @@ describe("Plantillas API-20…28 · transporte con servicio simulado (sin SQL)",
   });
   it("CA-33 API-21 devuelve 201 y nombre recortado sin aceptar propietario o estado", async () => {
     service.create.mockResolvedValue({ id, name: "Migración" });
-    const result = await handlers().create(req("POST", { name: " Migración " }));
+    const result = await handlers().create(req("POST", { name: " Migración ", environmentMode: "fixed", environment: "production", points: [{ title: " Validar " }] }));
     expect(result.status).toBe(201); expect(result.jsonBody).toEqual({ id, name: "Migración" });
-    expect(service.create).toHaveBeenCalledWith(actor, { name: "Migración" });
+    expect(service.create).toHaveBeenCalledWith(actor, { name: "Migración", environmentMode: "fixed", environment: "production", points: [{ title: "Validar", detail: null }] });
     expect((await handlers().create(req("POST", { name: "Nombre", ownerId: "other" }))).status).toBe(400);
+  });
+  it("A1–A4 PUT usa la versión del agregado y rechaza publicar sin puntos", async () => {
+    const input = { name: "Nombre", environmentMode: "ask", environment: null, points: [{ title: "Paso", detail: null }] };
+    expect((await handlers().update(req("PUT", input))).status).toBe(400);
+    expect((await handlers().create(req("POST", { ...input, points: [] }))).status).toBe(400);
+    expect((await handlers().create(req("POST", { ...input, rowVersion: "AAAAAAAAAAE=" }))).status).toBe(400);
+    service.update.mockResolvedValue({ id, currentVersion: 2 });
+    const body = { ...input, rowVersion: "AAAAAAAAAAE=" };
+    expect((await handlers().update(req("PUT", body))).jsonBody).toEqual({ id, currentVersion: 2 });
+    expect(service.update).toHaveBeenCalledExactlyOnceWith(actor, id, body);
   });
   it("CA-37 API-26 exige ROWVERSION y valida número/UUID y cuerpo estricto", async () => {
     expect((await handlers().saveVersion(req("PUT", { requiresEnvironment: false, points: [] }))).status).toBe(400);

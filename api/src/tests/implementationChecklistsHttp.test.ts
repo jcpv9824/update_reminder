@@ -60,9 +60,29 @@ describe("Checklists API-01 a 08 · frontera HTTP", () => {
     expect(result.status).toBe(500);
     expect(JSON.stringify(result)).not.toContain("PRIVATE_INTERNAL_DETAIL");
   });
+  it("A3c rechaza un responsable enviado en create, incluso para superadministrador", async () => {
+    io.authenticate.mockResolvedValue({ ...actor, isSuperAdmin: true });
+    expect(await handles.create(request("POST", { ...proposal, ownerId: "otro" }))).toMatchObject({ status: 400 });
+    expect(io.create).not.toHaveBeenCalled();
+  });
+  it("A3b distingue Sin ambiente del listado sin filtro", async () => {
+    expect(await handles.list(request("GET", undefined, "?environment=none"))).toMatchObject({ status: 200 });
+    expect(io.list).toHaveBeenLastCalledWith(actor, { environment: "none", page: 1 });
+    expect(await handles.list(request("GET"))).toMatchObject({ status: 200 });
+    expect(io.list).toHaveBeenLastCalledWith(actor, { page: 1 });
+  });
   it("CA-34 entrega conflicto obsoleto sin reintentar el guardado", async () => {
     io.save.mockRejectedValue(new ChecklistError(409, "stale", "El checklist cambió."));
     expect(await handles.save(request("PUT", write))).toMatchObject({ status: 409, jsonBody: { error: "stale" } });
     expect(io.save).toHaveBeenCalledExactlyOnceWith(actor, id, write, false);
+  });
+  it("A8 el PUT único finaliza con el mismo control de permisos y no acepta complete de otro tipo", async () => {
+    io.save.mockResolvedValue({ id, status: "completed" });
+    expect(await handles.save(request("PUT", { ...write, complete: true }))).toMatchObject({ status: 200, jsonBody: { status: "completed" } });
+    expect(io.save).toHaveBeenCalledExactlyOnceWith(actor, id, write, true);
+    expect(await handles.save(request("PUT", { ...write, complete: "true" }))).toMatchObject({ status: 400 });
+    io.authenticate.mockResolvedValue({ ...actor, canView: false });
+    expect(await handles.save(request("PUT", { ...write, complete: true }))).toMatchObject({ status: 403 });
+    expect(io.save).toHaveBeenCalledTimes(1);
   });
 });

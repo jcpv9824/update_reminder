@@ -36,8 +36,12 @@ import { registerChecklistTemplateRoutes } from "./functions/checklistTemplates"
 import { registerImplementationChecklistRoutes } from "./functions/implementationChecklists";
 import { registerChecklistEvidenceRoutes } from "./functions/checklistEvidence";
 import { registerChecklistEvidenceSweep } from "./functions/checklistEvidenceSweep";
+import { registerBiDashboardRoutes } from "./functions/biDashboards";
+import { registerBiDashboardTypeRoutes } from "./functions/biDashboardTypes";
 
 registerChecklistTemplateRoutes();
 registerImplementationChecklistRoutes();
 registerChecklistEvidenceRoutes();
 registerChecklistEvidenceSweep();
+registerBiDashboardRoutes();
+registerBiDashboardTypeRoutes();

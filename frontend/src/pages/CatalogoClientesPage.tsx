@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Paginacion } from "../components/Comunes";
 import CatalogoClienteIndicadores, { type CargadoresIndicadores } from "../components/CatalogoClienteIndicadores";
 import { catalogRefreshMessages, useCatalogRefresh, type CatalogRefreshService } from "../hooks/useCatalogRefresh";
@@ -59,6 +60,7 @@ type Props = {
   loadDetail?: CargarDetalleCliente;
   indicadores?: CargadoresIndicadores;
   refreshService?: CatalogRefreshService;
+  canCreateChecklist?: boolean;
 };
 
 const FILTROS_INICIALES: CatalogoClientesQuery = { state: "active_or_unverified", web: "in_web", page: 1, pageSize: 25 };
@@ -79,12 +81,13 @@ function UltimaVerificacion({ value }: { value: string | null }) {
     : <span>Sin fecha verificada</span>;
 }
 
-function DetalleFuentes({ cliente, scopeKey, loadDetail, indicadores, panelId }: {
+function DetalleFuentes({ cliente, scopeKey, loadDetail, indicadores, panelId, canCreateChecklist }: {
   cliente: ResumenCatalogoCliente;
   scopeKey: string;
   loadDetail?: CargarDetalleCliente;
   indicadores?: CargadoresIndicadores;
   panelId: string;
+  canCreateChecklist?: boolean;
 }) {
   const detalle = useQuery({
     queryKey: ["catalogo-clientes", scopeKey, "detalle", cliente.id],
@@ -113,6 +116,10 @@ function DetalleFuentes({ cliente, scopeKey, loadDetail, indicadores, panelId }:
       {indicadores && detalle.isSuccess && detalle.data &&
         <CatalogoClienteIndicadores key={alcanceIndicadores} scopeKey={alcanceIndicadores}
           customerId={cliente.id} indicadores={indicadores} />}
+      {canCreateChecklist && detalle.data && !detalle.isError && !detalle.data.sagOnly &&
+        detalle.data.sources.some(source => source.revisionState === "verified") && <section aria-label="Checklists">
+        <h3>Checklists</h3><Link className="boton" to={`/implementacion/checklists/nuevo?cliente=${encodeURIComponent(cliente.id)}`}>Nuevo checklist</Link>
+      </section>}
     </section>
   );
 }
@@ -123,7 +130,7 @@ export default function CatalogoClientesPage(props: Props) {
   return <CatalogoClientesContenido key={props.scopeKey} {...props} />;
 }
 
-function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, refreshService }: Props) {
+function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, refreshService, canCreateChecklist }: Props) {
   const id = useId();
   const queryClient = useQueryClient();
   const [filtros, setFiltros] = useState<CatalogoClientesQuery>(FILTROS_INICIALES);
@@ -357,7 +364,7 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
                   return (
                     <CustomerRows key={cliente.id} cliente={cliente} abierto={abierto} panelId={panelId}
                       onToggle={() => setDetalleAbierto(abierto ? null : cliente.id)} scopeKey={scopeKey}
-                      loadDetail={detalleVigilado} indicadores={indicadoresVigilados} />
+                      loadDetail={detalleVigilado} indicadores={indicadoresVigilados} canCreateChecklist={canCreateChecklist} />
                   );
                 })}
               </tbody>
@@ -370,7 +377,7 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
   );
 }
 
-function CustomerRows({ cliente, abierto, panelId, onToggle, scopeKey, loadDetail, indicadores }: {
+function CustomerRows({ cliente, abierto, panelId, onToggle, scopeKey, loadDetail, indicadores, canCreateChecklist }: {
   cliente: ResumenCatalogoCliente;
   abierto: boolean;
   panelId: string;
@@ -378,6 +385,7 @@ function CustomerRows({ cliente, abierto, panelId, onToggle, scopeKey, loadDetai
   scopeKey: string;
   loadDetail?: CargarDetalleCliente;
   indicadores?: CargadoresIndicadores;
+  canCreateChecklist?: boolean;
 }) {
   return (
     <>
@@ -396,7 +404,7 @@ function CustomerRows({ cliente, abierto, panelId, onToggle, scopeKey, loadDetai
         </td>
       </tr>
       {abierto && <tr><td colSpan={5}>
-        <DetalleFuentes cliente={cliente} scopeKey={scopeKey} loadDetail={loadDetail} indicadores={indicadores} panelId={panelId} />
+        <DetalleFuentes cliente={cliente} scopeKey={scopeKey} loadDetail={loadDetail} indicadores={indicadores} panelId={panelId} canCreateChecklist={canCreateChecklist} />
       </td></tr>}
     </>
   );

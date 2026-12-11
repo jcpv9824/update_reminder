@@ -7,7 +7,7 @@ import { authenticateChecklistRequest } from "./implementationChecklists";
 import { createChecklistEvidenceService, type ChecklistEvidenceService } from "../lib/checklistEvidenceService";
 import { createChecklistEvidenceSqlStore } from "../lib/checklistEvidenceSqlRepository";
 import { checklistEvidenceStorage } from "../lib/checklistEvidenceStorage";
-import { assertChecklistEvidenceSize, readChecklistEvidenceLimits, type ChecklistEvidenceBinaryKind } from "../lib/checklistEvidenceValidation";
+import { assertChecklistDocument, assertChecklistEvidenceSize, readChecklistEvidenceLimits, type ChecklistEvidenceBinaryKind } from "../lib/checklistEvidenceValidation";
 import { buildObjectContentDisposition } from "../lib/objectStorage";
 import { enforceRequestRateLimit } from "../lib/rateLimit";
 import type { ChecklistActor } from "../lib/checklistSqlRepository";
@@ -82,6 +82,7 @@ export function createChecklistEvidenceHandlers(deps: ChecklistEvidenceHttpDepen
         return { status: 201, jsonBody: await deps.service.createJson(actor, id, pointId, json) };
       }
       const file = await parseChecklistEvidenceMultipart(req);
+      if (file.kind === "file") assertChecklistDocument(file.name, file.bytes);
       return { status: 201, jsonBody: await deps.service.createBinary(actor, id, pointId, file.kind, file.name, file.bytes) };
     }),
     content: wrap(false, async (req, actor) => {

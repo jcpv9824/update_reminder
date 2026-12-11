@@ -181,11 +181,25 @@ export function createCompanyDatabaseOpener(
 
 export const openCompanyDatabase: CompanyDatabaseOpener = (database) => openWithResolver(database, resolveHost);
 
-async function openWithResolver(
+export type GuardedPoolOptions = {
+  resolver?: HostResolver;
+  connectFn?: Parameters<typeof createGuardedSqlConnector>[1];
+  /** Nombre de la aplicación en SQL Server (sin datos de la persona). */
+  appName?: string;
+};
+
+/**
+ * Abre un pool de UNA conexión a la base de una compañía con todas las
+ * protecciones: el nombre debe resolver solo a IP públicas, TLS obligatorio con
+ * certificado validado, conector que se conecta solo a direcciones validadas y
+ * corta cualquier LOGIN7 sin cifrar, tiempos límite de 15 s. Si no conecta,
+ * cierra el pool y lanza el error traducido por databaseErrorMessage.
+ */
+export async function openGuardedCompanyPool(
   database: CompanyDatabase,
-  resolver: HostResolver,
-  connectFn?: Parameters<typeof createGuardedSqlConnector>[1],
-): Promise<CompanyDatabaseSession> {
+  options: GuardedPoolOptions = {},
+): Promise<sql.ConnectionPool> {
+  const resolver = options.resolver ?? resolveHost;
   const server = parseServer(database.server);
   if (!(await resolvesToPublicAddresses(server.host, resolver))) {
     throw new CompanyLogoError("No fue posible usar ese servidor de base de datos: no existe o apunta a una red interna. Revise el servidor y puerto.", 400);
@@ -203,11 +217,11 @@ async function openWithResolver(
       encrypt: true,
       trustServerCertificate: false,
       enableArithAbort: true,
-      appName: "PortalSAGWeb-AlmacenamientoLogo",
+      appName: options.appName ?? "PortalSAGWeb-AlmacenamientoLogo",
       // El transporte se conecta SOLO a direcciones públicas validadas en ese momento
       // (también si el servidor redirige). El certificado se valida con el nombre original.
       // Los tipos de mssql declaran el conector sin argumentos; tedious sí se los pasa.
-      connector: createGuardedSqlConnector(resolver, connectFn) as never,
+      connector: createGuardedSqlConnector(resolver, options.connectFn) as never,
     },
   });
   try {
@@ -216,6 +230,15 @@ async function openWithResolver(
     await pool.close().catch(() => undefined);
     throw databaseErrorMessage(error);
   }
+  return pool;
+}
+
+async function openWithResolver(
+  database: CompanyDatabase,
+  resolver: HostResolver,
+  connectFn?: Parameters<typeof createGuardedSqlConnector>[1],
+): Promise<CompanyDatabaseSession> {
+  const pool = await openGuardedCompanyPool(database, { resolver, connectFn, appName: "PortalSAGWeb-AlmacenamientoLogo" });
 
   return {
     async inspect() {

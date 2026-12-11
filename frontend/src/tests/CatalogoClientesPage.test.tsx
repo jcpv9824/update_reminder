@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import type { CargarDominiosCliente, CargarLicenciasCliente, CargadoresIndicadores } from "../components/CatalogoClienteIndicadores";
 import CatalogoClientesPage, {
   type CatalogoClientesResponse,
@@ -43,6 +44,23 @@ const selectorFuentes = () => screen.getByRole("button", { name: /^Fuentes:/ });
 const verSinSAG = "Ver clientes sin filtrar por presencia en SAG Web";
 
 describe("catálogo de clientes multiempresa", () => {
+  it.each([
+    { permission: true, detail: cliente, showsLink: true },
+    { permission: false, detail: cliente, showsLink: false },
+    { permission: true, detail: { ...cliente, sagOnly: true, sources: [] }, showsLink: false },
+    { permission: true, detail: { ...cliente, sources: [{ ...colombia, revisionState: "stale" as const, state: "active" as const }] }, showsLink: false },
+  ])("A10 P7 permite iniciar un checklist solo con permiso y procedencia ERP verificada: $showsLink", async ({ permission, detail, showsLink }) => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={cache}><MemoryRouter>
+      <CatalogoClientesPage scopeKey="checklists" load={async () => initial} loadDetail={async () => detail} canCreateChecklist={permission} />
+    </MemoryRouter></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: `Ver fuentes de ${cliente.name}` }, { timeout: 5000 }));
+    const panel = screen.getByRole("region", { name: `Fuentes de ${cliente.name}` });
+    await within(panel).findByText(detail.sources[0]?.label ?? "Solo SAG Admin", { exact: true }, { timeout: 5000 });
+    const link = within(panel).queryByRole("link", { name: "Nuevo checklist" });
+    if (showsLink) expect(link).toHaveAttribute("href", `/implementacion/checklists/nuevo?cliente=${cliente.id}`);
+    else expect(link).not.toBeInTheDocument();
+  });
   it("consulta por defecto activos y no verificados con presencia confirmada en SAG Web", async () => {
     const soloErp = { ...cliente, id: "solo-erp", name: "Fuera del resultado", web: "not_in_web" } as const;
     const soloSag = { ...cliente, id: "sag-id-opaco", displayDocument: "ID EXT-001", name: "Solo en SAG",

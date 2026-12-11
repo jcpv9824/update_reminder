@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { http, resetHttp } from "./checklistTestHelpers";
+import { http, resetHttp, session } from "./checklistTestHelpers";
 import { MODULOS, opcionesPermitidas, rutaInicial } from "../menu";
 import { PERMISSION_CATALOG, DEFAULT_ROLE_DEFINITIONS, type RoleDefinition } from "../permissionModel";
 import App from "../App";
@@ -40,5 +40,24 @@ describe("CA-38 · navegación completa", () => {
     http.get.mockResolvedValue([role([])]); mount("/configuracion/checklists");
     expect(await screen.findByRole("heading", { name: "No autorizado" })).toBeInTheDocument();
     await waitFor(() => expect(http.get.mock.calls.every(([p]) => p === "/roles")).toBe(true));
+  });
+  it.each([
+    ["/configuracion/checklists", "/configuration/checklist-templates", "Plantillas de checklist", { items: [] }],
+    ["/implementacion/checklists", "/implementation/checklists?page=1", "Checklists", {
+      items: [], counts: { all: 0, inProgress: 0, completed: 0, ready: 0 }, total: 0, page: 1, pageSize: 20,
+    }],
+  ] as const)("P10 inicia los datos de %s mientras roles sigue pendiente, sin duplicar GET", async (path, endpoint, heading, response) => {
+    session.roles = ["super_admin"];
+    let resolveRoles!: (roles: RoleDefinition[]) => void;
+    const pendingRoles = new Promise<RoleDefinition[]>(resolve => { resolveRoles = resolve; });
+    http.get.mockImplementation(async request => request === "/roles" ? pendingRoles : response);
+    mount(path);
+    await waitFor(() => {
+      expect(http.get).toHaveBeenCalledWith("/roles");
+      expect(http.get).toHaveBeenCalledWith(endpoint);
+    }, { timeout: 10000 });
+    resolveRoles(DEFAULT_ROLE_DEFINITIONS);
+    expect(await screen.findByRole("heading", { name: heading }, { timeout: 10000 })).toBeInTheDocument();
+    expect(http.get.mock.calls.filter(([request]) => request === endpoint)).toHaveLength(1);
   });
 });

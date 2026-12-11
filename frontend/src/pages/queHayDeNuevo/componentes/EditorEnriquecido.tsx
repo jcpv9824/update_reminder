@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import { Selection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import {
   AtSign,
   Bold,
@@ -21,7 +22,7 @@ import {
 import type { DocEnriquecido, UsuarioPortal } from "../tipos";
 import { extensionesEditor, formatoTamano } from "./extensiones";
 import { useSubidaSimulada } from "./subidaSimulada";
-import { aceptaDocumentoPrivado, tiposImagenPrivada, type ArchivoPrivado } from "./archivosPrivados";
+import { aceptaDocumentoPrivado, ChecklistMediaContext, tiposImagenPrivada, type ArchivoPrivado } from "./archivosPrivados";
 
 // Build-time selection keeps the demo upload implementation out of release bundles.
 const useSubidaEditor = import.meta.env.DEV ? useSubidaSimulada : () => null;
@@ -105,8 +106,43 @@ export function EditorEnriquecido({
   const cursorPegado = useRef<number | null>(null);
   const [pegandoImagen, setPegandoImagen] = useState(false);
   const [errorPegado, setErrorPegado] = useState("");
+  const checklistMedia = useContext(ChecklistMediaContext);
 
   const extensiones = useMemo(() => extensionesEditor({ placeholder, soloLectura, perfil, archivosPrivados, imagenesEnLinea }), [placeholder, soloLectura, perfil, archivosPrivados, imagenesEnLinea]);
+
+  function insertarImagenDeArchivo(view: EditorView, archivos: File[], posInicial: number) {
+    const subir = cargarArchivoRef.current;
+    if (perfil !== "medio" || !archivosPrivados || !subir || !view.editable) {
+      setErrorPegado("No se pueden insertar imágenes de esta forma en este editor.");
+      return;
+    }
+    const imagen = archivos.find(file => tiposImagenPrivada.includes(file.type));
+    if (!imagen) { setErrorPegado("Selecciona una imagen PNG, JPG, GIF o WebP."); return; }
+    if (cursorPegado.current !== null) return;
+    if (imagenesEnLinea && view.state.doc.resolve(posInicial).parent.type.spec.code) {
+      setErrorPegado("Inserta la imagen fuera del bloque de código.");
+      return;
+    }
+    cursorPegado.current = posInicial;
+    setErrorPegado(""); setPegandoImagen(true);
+    void subir(imagen, "imagen").then(file => {
+      if (view.isDestroyed || cursorPegado.current === null) return;
+      const pos = Math.min(cursorPegado.current, view.state.doc.content.size);
+      const typ = view.state.schema.nodes[imagenesEnLinea ? "inlineImage" : "image"];
+      if (!typ) return;
+      if (imagenesEnLinea && view.state.doc.resolve(pos).parent.type.spec.code) {
+        setErrorPegado("Inserta la imagen fuera del bloque de código.");
+        return;
+      }
+      const node = typ.create({ fileId: file.fileId, alt: file.name.slice(0, 200) });
+      const tx = view.state.tr.replaceRangeWith(pos, pos, node);
+      if (tx.doc.lastChild?.type === typ) tx.insert(tx.doc.content.size, view.state.schema.nodes.paragraph.create());
+      const after = Math.min(tx.mapping.map(pos, 1), tx.doc.content.size);
+      tx.setSelection(Selection.near(tx.doc.resolve(after), 1));
+      view.dispatch(tx);
+    }).catch(error => setErrorPegado(error instanceof Error ? error.message : "No se pudo cargar la imagen."))
+      .finally(() => { cursorPegado.current = null; setPegandoImagen(false); });
+  }
 
   const editor = useEditor({
     extensions: extensiones,
@@ -123,6 +159,11 @@ export function EditorEnriquecido({
         }
         if (!archivos.length) return false;
         event.preventDefault();
+        if (checklistMedia) {
+          insertarImagenDeArchivo(view, archivos, view.state.selection.from);
+          return true;
+        }
+        // Preserve the released Novedades paste flow, including its messages.
         const subir = cargarArchivoRef.current;
         if (perfil !== "medio" || !archivosPrivados || !subir || soloLectura) {
           setErrorPegado("No se pueden pegar imágenes en este editor.");
@@ -154,6 +195,13 @@ export function EditorEnriquecido({
           .finally(() => { cursorPegado.current = null; setPegandoImagen(false); });
         return true;
       },
+      handleDrop: (view, event) => {
+        if (!checklistMedia || !imagenesEnLinea || !event.dataTransfer?.files.length) return false;
+        event.preventDefault();
+        const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? view.state.selection.from;
+        insertarImagenDeArchivo(view, Array.from(event.dataTransfer.files), position);
+        return true;
+      },
       attributes: atributos({
         class: `qhdn-editor-contenido${soloLectura ? " qhdn-editor-lectura" : ""}`,
         role: soloLectura ? undefined : "textbox",
@@ -169,7 +217,7 @@ export function EditorEnriquecido({
       if (cursorPegado.current !== null) cursorPegado.current = transaction.mapping.map(cursorPegado.current);
     },
     onBlur: () => onBlurRef.current?.(),
-  }, [extensiones, soloLectura, etiquetaId, descripcionId, invalido, ariaLabel]);
+  }, [extensiones, soloLectura, etiquetaId, descripcionId, invalido, ariaLabel, checklistMedia]);
 
   // Si el valor cambia desde fuera (otra entrada, restablecer), se refleja sin emitir onChange.
   useEffect(() => {
@@ -206,7 +254,7 @@ export function EditorEnriquecido({
     <div className={`qhdn-editor qhdn-editor-${tamano}${invalido ? " qhdn-editor-invalido" : ""}`}>
       {editor && <BarraEditor editor={editor} usuariosMencion={usuariosMencion} nombre={nombreBarra ?? ariaLabel ?? "el texto"} perfil={perfil} cargarArchivo={archivosPrivados && perfil === "medio" ? cargarArchivo : undefined} imagenesEnLinea={imagenesEnLinea} hideAttachments={hideAttachments} hideFileAttachments={hideFileAttachments} />}
       <EditorContent editor={editor} />
-      {pegandoImagen && <p role="status">Guardando la imagen pegada…</p>}
+      {pegandoImagen && <p role="status">{checklistMedia ? "Cargando imagen…" : "Guardando la imagen pegada…"}</p>}
       {errorPegado && <p role="alert" className="qhdn-error-campo">{errorPegado}</p>}
     </div>
   );

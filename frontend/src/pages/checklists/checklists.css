@@ -58,3 +58,13 @@
 .checklists-page :is(button,a,input,textarea):focus-visible,.checklists-modal :is(button,input):focus-visible { outline:2px solid var(--color-secondary); outline-offset:2px; }
 @media(max-width:900px) { .checklists-versions li { align-items:flex-start; } .checklists-version-actions { flex-basis:100%; margin-left:0; } }
 @media(max-width:600px) { .checklists-points li { flex-wrap:wrap; } .checklists-point-actions { margin-left:auto; } .checklists-heading .checklists-search { width:100%; } }
+.checklists-table tbody tr { cursor: pointer; }
+.checklists-table tbody tr.checklists-highlight > * { background: var(--color-success-bg); }
+.checklists-detail-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+.checklists-detail-actions details { position:relative; }
+.checklists-detail-actions summary { display:block; cursor:pointer; border:1px solid var(--color-border); border-radius:6px; padding:3px 10px; }
+.checklists-detail-actions details > button { position:absolute; right:0; top:calc(100% + 4px); z-index:2; }
+.checklists-point-actions-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:6px 0 0 30px; }
+.checklists-point-actions-row .checklists-evidence { margin:0; align-items:center; }
+.checklists-point-actions-row .checklists-evidence-chips:empty { display:none; }
+.checklists-detail-footer button.primario:disabled { background:var(--color-neutral); border-color:var(--color-border); color:var(--color-text); cursor:not-allowed; opacity:1; }

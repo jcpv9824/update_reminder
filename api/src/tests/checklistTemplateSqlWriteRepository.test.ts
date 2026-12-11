@@ -1,14 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createChecklistTemplateSqlStore } from "../lib/checklistTemplateSqlWriteRepository";
 import type { StoredTemplate } from "../lib/checklistTemplateService";
-import { readSqlChecklistTemplate, listSqlChecklistTemplates, type checklistTemplateQuery } from "../lib/checklistTemplateSqlRepository";
+import { readSqlChecklistTemplate, readSqlChecklistTemplateHistory, listSqlChecklistTemplates, type checklistTemplateQuery } from "../lib/checklistTemplateSqlRepository";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const versionId = "22222222-2222-4222-8222-222222222222";
 const pointId = "33333333-3333-4333-8333-333333333333";
 const actor = { id: "user", email: "user@example.invalid", canManageTemplates: true, isSuperAdmin: false };
 const rowVersion = "AAAAAAAAAAE=";
-function record(): StoredTemplate { return { id, name: "Plantilla", deleted: false, createdAt: "2026-11-26T15:00:00.000Z", versions: [
+const definition = { name: "Plantilla", environmentMode: "fixed" as const, environment: "production" as const, points: [{ title: "Punto", detail: null }] };
+const instant = "2026-11-26T15:00:00.000Z";
+const metadata = { createdAt: instant, updatedAt: instant, defaultEnvironment: "test" as const, askEnvironmentOnCreate: false, environmentReviewRequired: true, rowVersion };
+const sqlMetadata = { created_at: new Date(instant), updated_at: new Date(instant), default_environment: "testing",
+  ask_environment_on_create: false, environment_review_required: true, row_version: Buffer.from(rowVersion, "base64") };
+function record(): StoredTemplate { return { id, name: "Plantilla", deleted: false, ...metadata, versions: [
   { id: versionId, number: 1, status: "editing", requiresEnvironment: false, uses: 0, deleted: false, rowVersion, points: [{ id: pointId, position: 1, title: "Punto", detail: null }] },
 ] }; }
 describe("Plantillas · unidad transaccional con SQL simulado (no prueba una base real)", () => {
@@ -25,6 +30,52 @@ describe("Plantillas · unidad transaccional con SQL simulado (no prueba una bas
     events = []; query = vi.fn(async () => { events.push("query"); return [{ id: versionId }]; });
     read = vi.fn(async (_db, _id, lock) => { events.push(lock ? "lock-template" : "reread"); return record(); });
     audit = vi.fn(async () => { events.push("audit"); });
+  });
+  it("A1 publica la 1.0 con puntos y dos eventos en la misma transacción", async () => {
+    query.mockResolvedValueOnce([]);
+    await store().execute(actor, "create", { input: definition });
+    const statements = query.mock.calls.map((c) => c[1] as string);
+    expect(query.mock.calls.find(c => (c[1] as string).includes("INSERT implementation.checklist_templates"))?.[2])
+      .toMatchObject({ defaultEnvironment: "production", askEnvironmentOnCreate: false });
+    expect(statements.some((s) => /INSERT implementation\.checklist_template_versions/.test(s) && s.includes("published_by"))).toBe(true);
+    expect(statements.some((s) => s.includes("INSERT implementation.checklist_template_points"))).toBe(true);
+    expect(query.mock.calls.some((c) => c[2].status === "current")).toBe(true);
+    expect(audit.mock.calls.map((c) => c[1].action)).toEqual(["checklist_template_created", "checklist_version_published"]);
+    expect(events.at(-1)).toBe("commit");
+  });
+  it("A3 editar solo metadatos no publica una versión nueva", async () => {
+    const persisted = record(); persisted.versions[0].status = "current"; read.mockResolvedValue(persisted);
+    persisted.versions[0].points[0].detail = " Ajuste de campos ";
+    await store().execute(actor, "update", { id, input: { ...definition, rowVersion, environmentMode: "ask", environment: null, points: [{ title: " Punto ", detail: "Ajuste de campos" }] } });
+    expect(query.mock.calls.find(c => (c[1] as string).includes("UPDATE implementation.checklist_templates SET name"))?.[2])
+      .toMatchObject({ defaultEnvironment: null, askEnvironmentOnCreate: true });
+    expect(query.mock.calls.some((c) => (c[1] as string).includes("INSERT implementation.checklist_template_versions"))).toBe(false);
+    expect(audit.mock.calls.map((c) => c[1].action)).toEqual(["checklist_template_edited"]);
+  });
+  it("A4 congela la vigente antes de publicar nuevos puntos, sin actualizar puntos históricos", async () => {
+    const persisted = record(); persisted.versions[0].status = "current"; persisted.versions[0].uses = 2; read.mockResolvedValue(persisted);
+    await store().execute(actor, "update", { id, input: { ...definition, rowVersion, points: [{ title: "Otro punto" }] } });
+    const statements = query.mock.calls.map((c) => c[1] as string);
+    expect(statements.findIndex((s) => s.includes("SET status='frozen'"))).toBeLessThan(statements.findIndex((s) => s.includes("INSERT implementation.checklist_template_versions")));
+    expect(query.mock.calls.some((c) => c[2].number === 2 && c[2].status === "current")).toBe(true);
+    expect(statements.some((s) => s.includes("UPDATE implementation.checklist_template_points"))).toBe(false);
+  });
+  it("A4 no modifica versiones si otro editor ya guardó el agregado", async () => {
+    await expect(store().execute(actor, "update", { id, input: { ...definition, rowVersion: "AAAAAAAAAAI=" } })).rejects.toMatchObject({ status: 409, error: "stale" });
+    expect(query).not.toHaveBeenCalled(); expect(audit).not.toHaveBeenCalled();
+  });
+  it("retira lógicamente una versión histórica en uso sin modificar los checklists ni sus puntos", async () => {
+    const persisted = record();
+    persisted.versions[0].status = "current";
+    persisted.versions[0].number = 2;
+    const old = { ...persisted.versions[0], id: pointId, number: 1, status: "frozen" as const, uses: 1 };
+    persisted.versions.unshift(old); read.mockResolvedValue(persisted);
+    await expect(store().execute(actor, "retireVersion", { id, number: 2 })).rejects.toMatchObject({ status: 409, error: "version_locked" });
+    expect(query).not.toHaveBeenCalled();
+    await store().execute(actor, "retireVersion", { id, number: 1 });
+    expect(query.mock.calls[0][1]).toContain("deleted_at=@now");
+    expect(query.mock.calls.map(c => c[1]).join("\n")).not.toMatch(/(UPDATE|DELETE) implementation\.(implementation_checklists|checklist_template_points)/);
+    expect(audit.mock.calls[0][1]).toMatchObject({ action: "checklist_version_retired" });
   });
   it("CA-37 bloquea primero la plantilla, guarda, audita en la misma transacción y relee ROWVERSION", async () => {
     await store().execute(actor, "saveVersion", { id, number: 1, input: { requiresEnvironment: false, points: [{ id: pointId, title: "Punto" }], rowVersion } });
@@ -67,7 +118,7 @@ describe("Plantillas · unidad transaccional con SQL simulado (no prueba una bas
     expect(events).toContain("query"); expect(events.at(-1)).toBe("rollback"); expect(events).not.toContain("commit");
   });
   it("API-22 la lectura real del repositorio bloquea primero la cabecera y usa solo tres consultas normalizadas", async () => {
-    const execute = vi.fn().mockResolvedValueOnce([{ id, name: "Plantilla", created_at: new Date("2026-11-26T15:00:00Z") }])
+    const execute = vi.fn().mockResolvedValueOnce([{ id, name: "Plantilla", ...sqlMetadata }])
       .mockResolvedValueOnce([{ id: versionId, number: 1, status: "editing", requires_environment: false, uses: 0, deleted_at: null, row_version: Buffer.from(rowVersion, "base64") }])
       .mockResolvedValueOnce([{ id: pointId, version_id: versionId, position: 1, title: "Punto", detail: null }]);
     const result = await readSqlChecklistTemplate(tx, id, true, execute as typeof checklistTemplateQuery);
@@ -79,8 +130,16 @@ describe("Plantillas · unidad transaccional con SQL simulado (no prueba una bas
     expect(execute.mock.calls.every((c) => c[2].id === id)).toBe(true);
   });
   it("API-20 usa una consulta de resúmenes sin abrir cada agregado", async () => {
-    const execute = vi.fn().mockResolvedValue([{ id, name: "Plantilla", current_version: null, uses: 0, created_at: new Date("2026-11-26T15:00:00Z") }]);
-    expect(await listSqlChecklistTemplates(tx, execute as typeof checklistTemplateQuery)).toEqual([{ id, name: "Plantilla", currentVersion: null, uses: 0, createdAt: "2026-11-26T15:00:00.000Z" }]);
+    const execute = vi.fn().mockResolvedValue([{ id, name: "Plantilla", current_version: null, uses: 0, ...sqlMetadata }]);
+    expect(await listSqlChecklistTemplates(tx, execute as typeof checklistTemplateQuery)).toEqual([{ id, name: "Plantilla", currentVersion: null, uses: 0, ...metadata }]);
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+  it("historial solo proyecta evento y nombre visible, limitado a una plantilla activa", async () => {
+    const execute = vi.fn().mockResolvedValue([{ source_id: "evento", action: "checklist_template_edited", performed_at: new Date(instant),
+      display_name: "Editor", performed_by_email: "internal@example.invalid", metadata_json: "[]"}]);
+    expect(await readSqlChecklistTemplateHistory(tx, id, execute as typeof checklistTemplateQuery)).toEqual([
+      { id: "evento", action: "checklist_template_edited", createdAt: instant, actorName: "Editor" },
+    ]);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(tx, expect.stringContaining("t.id=@id AND t.deleted_at IS NULL"), { id });
   });
 });

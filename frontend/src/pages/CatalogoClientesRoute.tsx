@@ -68,6 +68,8 @@ export default function CatalogoClientesRoute() {
     load={(query, signal) => loadCustomers(query, signal, directorioV2)}
     loadDetail={loadDetail}
     indicadores={indicadores}
+    canCreateChecklist={hasPermissionForRoleIds(auth.usuario.roles, "implementation.checklists.view", roles) &&
+      hasPermissionForRoleIds(auth.usuario.roles, "implementation.checklists.create", roles)}
     refreshService={catalogRefreshServiceIfEnabled()}
   />;
 }

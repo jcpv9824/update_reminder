@@ -95,6 +95,9 @@ $expected = @(
   '085_checklists.sql',
   '086_whats_new_editor_systems.sql',
   '087_whats_new_web_menu_action.sql',
+  '088_checklist_template_environment.sql',
+  '089_checklist_optional_environment.sql',
+  '093_bi_dashboard_types.sql',
   'qa_checklists_rollback_smoke.sql'
 )
 
@@ -147,6 +150,19 @@ foreach ($runnerBatch in $runnerBatches) {
   } finally { $batchReader.Dispose() }
 }
 Write-Host 'PASS Checklists runner SQL batches and SHA-256 manifest' -ForegroundColor Green
+
+$combinedRunner = Join-Path $PSScriptRoot 'Apply-PortalSAGWeb-ChecklistsBiThroughSession.ps1'
+$combinedSql = & $combinedRunner -Environment qa -Rehearse -RenderRehearsalSql -SqlDirectory $resolvedSqlDirectory
+if ($combinedSql -isnot [string] -or $combinedSql -notmatch 'AS checklists_bi_release_passed') {
+  throw 'Expected the rendered Checklists and BI release rehearsal batch.'
+}
+$combinedReader = [IO.StringReader]::new($combinedSql)
+try {
+  $combinedErrors = $null
+  $null = $parser.Parse($combinedReader, [ref]$combinedErrors)
+  if ($combinedErrors.Count) { throw "Invalid combined release runner batch: $($combinedErrors[0].Message)" }
+} finally { $combinedReader.Dispose() }
+Write-Host 'PASS Checklists 088/089 and BI 093 release runner SQL batch and SHA-256 pins' -ForegroundColor Green
 
 # Validate the bytes reviewed by the isolated Novedades editor runner and parse
 # both expanded SQL batches without opening a session.

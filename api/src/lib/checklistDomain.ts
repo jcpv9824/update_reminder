@@ -21,6 +21,18 @@ export function decideEnvironment(requiresEnvironment: boolean, environment?: En
   return environment ?? null;
 }
 
+/** Metadata is read from the locked template, not the snapshot or the browser. */
+export function decideTemplateEnvironment(defaultEnvironment: Environment | null, askEnvironmentOnCreate: boolean,
+  selected?: Environment): Environment | null {
+  if (askEnvironmentOnCreate) {
+    if (!selected) throw new ChecklistError(400, "environment_required", "Seleccione el ambiente.");
+    return selected;
+  }
+  if (selected && selected !== defaultEnvironment) throw new ChecklistError(400, "environment_not_allowed",
+    defaultEnvironment === null ? "Esta plantilla no usa ambiente." : "El ambiente está definido por la plantilla.");
+  return defaultEnvironment;
+}
+
 /** RN-06/07/18: caller must serialize the lookup with SQL insert/reopen. */
 export function checkCombination(target: Combination, candidates: readonly ChecklistDuplicate[], options: {
   confirmDuplicate?: boolean; reopeningId?: string;
@@ -49,7 +61,7 @@ export function preparePointSave(expected: readonly string[], points: SaveCheckl
   const ordered = expected.map((id) => byId.get(id)!);
   const missing = ordered.filter(({ checked }) => !checked).map(({ pointId }) => pointId);
   if (complete && missing.length) {
-    throw new ChecklistError(422, "missing_points", `Faltan ${missing.length} puntos por marcar`, { pointIds: missing });
+    throw new ChecklistError(422, "missing_points", missing.length === 1 ? "Falta 1 punto por marcar" : `Faltan ${missing.length} puntos por marcar`, { pointIds: missing });
   }
   return ordered;
 }

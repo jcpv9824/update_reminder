@@ -35,6 +35,7 @@ export const SaveChecklistSchema = z.object({
     new Set(points.map(({ pointId }) => pointId)).size === points.length, "Hay puntos repetidos."),
   evidence: EvidenceChangesSchema,
   rowVersion: TemplateRowVersionSchema,
+  complete: z.boolean().optional(),
 }).strict();
 
 export type CreateChecklistInput = z.infer<typeof CreateChecklistSchema>;

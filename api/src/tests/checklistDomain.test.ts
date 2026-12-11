@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCombination, decideEnvironment, preparePointSave, mayWriteChecklist, checklistProgress } from "../lib/checklistDomain";
+import { checkCombination, decideEnvironment, decideTemplateEnvironment, preparePointSave, mayWriteChecklist, checklistProgress } from "../lib/checklistDomain";
 
 const clientId = "cliente";
 const templateId = "plantilla";
@@ -9,6 +9,14 @@ const point = { pointId: "punto", checked: false, notes: null };
 const expectConflict = (operation: () => unknown, error: string) => expect(operation).toThrow(expect.objectContaining({ status: 409, error }));
 
 describe("Reglas de Checklists, sin SQL ni HTTP", () => {
+  it("A2 A3 A3b el ambiente se resuelve del metadato bloqueado y rechaza cambios no autorizados", () => {
+    expect(decideTemplateEnvironment("production", false)).toBe("production");
+    expect(() => decideTemplateEnvironment(null, true)).toThrow(expect.objectContaining({ status: 400, error: "environment_required" }));
+    expect(decideTemplateEnvironment(null, true, "testing")).toBe("testing");
+    expect(decideTemplateEnvironment(null, false)).toBeNull();
+    expect(() => decideTemplateEnvironment(null, false, "testing")).toThrow(expect.objectContaining({ status: 400, error: "environment_not_allowed" }));
+    expect(() => decideTemplateEnvironment("production", false, "testing")).toThrow(expect.objectContaining({ status: 400 }));
+  });
   it("CA-04 CA-05 el ambiente es obligatorio si la vigente lo pide, nulo si no", () => {
     expect(() => decideEnvironment(true)).toThrow(expect.objectContaining({ status: 400 }));
     expect(decideEnvironment(true, "demo")).toBe("demo");

@@ -1,59 +1,61 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { conflict, http, renderChecklist, resetHttp, template, templateId, version } from "./checklistTestHelpers";
 import ChecklistTemplatesRoutes from "../pages/checklists/ChecklistTemplatesRoutes";
-beforeEach(resetHttp); afterEach(cleanup);
-const mount = () => renderChecklist(<ChecklistTemplatesRoutes />, `/configuracion/checklists/${templateId}`);
-describe("P05 · Versiones", () => {
-  it("CA-22 impide crear si existe edición y explica la regla", async () => {
-    http.get.mockResolvedValue(template); mount();
-    expect(await screen.findByText("Ya hay una versión en edición. Publíquela o descártela antes de crear otra.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Crear versión/ })).toBeDisabled();
+
+const frozen = { ...version, id: "v1", number: 1, status: "frozen", publishedAt: "2026-11-26T03:00:00Z", publishedByName: "Ana" };
+const current = { ...version, id: "v2", number: 2, status: "current" };
+const editing = { ...version, id: "v3", number: 3 };
+const mount = () => renderChecklist(<ChecklistTemplatesRoutes />, `/configuracion/checklists/${templateId}/versiones`);
+beforeEach(resetHttp);
+afterEach(cleanup);
+
+describe("Historial de versiones de plantillas", () => {
+  it("C5 lista versiones publicadas con su responsable y no muestra acciones del flujo de borradores", async () => {
+    http.get.mockResolvedValue({ ...template, versions: [frozen, current, editing] });
+    mount();
+    expect(await screen.findByText("Ana")).toBeInTheDocument();
+    expect(screen.getByText("25/11/2026")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Ver puntos de la versión 1.0" })).toHaveAttribute("href", `/configuracion/checklists/${templateId}/versiones/1`);
+    expect(screen.queryByRole("button", { name: /Publicar|Crear versión|Descartar|Retirar versión 2.0/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("v3.0")).not.toBeInTheDocument();
   });
-  it("CA-24 CA-25 congelada nunca se edita ni elimina y vigente no se retira con edición superior", async () => {
-    http.get.mockResolvedValue({ ...template, versions: [{ ...version, number: 1, status: "frozen" }, { ...version, number: 2, status: "current" }, { ...version, number: 3 }] }); mount();
-    await screen.findByRole("heading", { name: "Migración" });
-    expect(screen.queryByRole("button", { name: /Retirar versión/ })).toBeNull();
-    expect(screen.getAllByRole("link", { name: /Editar puntos/ })).toHaveLength(1);
+
+  it("permite retirar una versión no vigente sin cambiar los checklists que la usan", async () => {
+    http.get.mockResolvedValue({ ...template, versions: [{ ...frozen, uses: 1 }, current] });
+    mount();
+    expect(await screen.findByText("v1.0")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Retirar versión 1.0" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Los checklists asociados seguirán usando esta versión.");
   });
-  it("CA-23 CA-27 publicación pide confirmación y muestra no_points sin fingir éxito", async () => {
-    http.get.mockResolvedValue(template); http.post.mockRejectedValue(Object.assign(conflict("no_points", "Agregue al menos un punto antes de publicar."), { status: 422 })); mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Publicar versión 2.0" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Los que ya usan la 1.0 siguen en la 1.0.");
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publicar" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Agregue al menos un punto antes de publicar.");
+
+  it("CA-25 retira la versión histórica sin uso y sin reconstruir la vigente", async () => {
+    http.get.mockResolvedValue({ ...template, versions: [frozen, current] });
+    http.del.mockResolvedValue(undefined);
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Retirar versión 1.0" }));
+    expect(http.del).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retirar" }));
+    await waitFor(() => expect(screen.queryByText("v1.0")).not.toBeInTheDocument());
+    expect(await screen.findByRole("link", { name: "Ver puntos de la versión 2.0" })).toBeInTheDocument();
+    expect(http.del).toHaveBeenCalledExactlyOnceWith(`/configuration/checklist-templates/${templateId}/versions/1`);
+    expect(http.get).toHaveBeenCalledTimes(1);
   });
-  it("CA-26 CA-32 una persona de configuración crea versión ajena sin permiso de Implementación", async () => {
-    http.get.mockImplementation(async path => path.includes("/versions/") ? version : { ...template, versions: [{ ...version, number: 1, status: "current" }] }); http.post.mockResolvedValue(version); mount();
-    fireEvent.click(await screen.findByRole("button", { name: "Crear versión 2.0" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Nadie la puede usar hasta que la publique.");
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Crear versión 2.0" }));
-    await screen.findByRole("heading", { name: "Puntos de la versión 2.0" });
-    expect(http.post).toHaveBeenCalledWith(`/configuration/checklist-templates/${templateId}/versions`);
+
+  it("un conflicto durante el retiro conserva el registro y muestra el error", async () => {
+    http.get.mockResolvedValue({ ...template, versions: [frozen, current] });
+    http.del.mockRejectedValue(conflict("in_use", "La versión está en uso."));
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Retirar versión 1.0" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retirar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("La versión está en uso.");
+    expect(screen.getByText("v1.0")).toBeInTheDocument();
   });
-  it("CA-23 tras publicar refresca estados de la versión vigente y la anterior", async () => {
-    http.get.mockResolvedValue(template);
-    http.post.mockImplementation(async () => { http.get.mockResolvedValue({ ...template, currentVersion: 2, versions: [{ ...version, number: 1, status: "frozen" }, { ...version, status: "current" }] }); return { ...version, status: "current" }; });
-    mount(); fireEvent.click(await screen.findByRole("button", { name: "Publicar versión 2.0" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publicar" }));
-    expect(await screen.findByText(/Congelada/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Editar puntos" })).toBeNull();
-    expect(http.post).toHaveBeenCalledWith(`/configuration/checklist-templates/${templateId}/versions/2/publish`);
-  });
-  it("CA-25 retirar la primera vigente sin usos deja la plantilla sin vigente", async () => {
-    http.get.mockResolvedValue({ ...template, versions: [{ ...version, number: 1, status: "current" }] });
-    http.del.mockImplementation(async () => { http.get.mockResolvedValue({ ...template, currentVersion: null, versions: [] }); });
-    mount(); fireEvent.click(await screen.findByRole("button", { name: "Retirar versión 1.0" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirmar" }));
-    expect(await screen.findByText("Sin versiones. Cree la versión 1.0 para empezar.")).toBeInTheDocument();
-    expect(http.del).toHaveBeenCalledWith(`/configuration/checklist-templates/${templateId}/versions/1`);
-  });
-  it("CA-26 descartar la edición libera su número para crear de nuevo", async () => {
-    http.get.mockResolvedValue(template);
-    http.del.mockImplementation(async () => { http.get.mockResolvedValue({ ...template, versions: [{ ...version, number: 1, status: "current" }] }); });
-    mount(); fireEvent.click(await screen.findByRole("button", { name: "Descartar versión 2.0" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirmar" }));
-    expect(await screen.findByRole("button", { name: "Crear versión 2.0" })).toBeEnabled();
-    expect(http.del).toHaveBeenCalledWith(`/configuration/checklist-templates/${templateId}/versions/2`);
+
+  it("muestra el historial de acciones con responsable", async () => {
+    http.get.mockResolvedValue({ items: [{ id: "1", action: "checklist_version_published", actorName: "Ana", createdAt: "2026-11-26T03:00:00Z" }] });
+    renderChecklist(<ChecklistTemplatesRoutes />, `/configuracion/checklists/${templateId}/historial`);
+    expect(await screen.findByText("Publicó una versión")).toBeInTheDocument();
+    expect(screen.getByText("Ana")).toBeInTheDocument();
   });
 });

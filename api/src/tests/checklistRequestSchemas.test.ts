@@ -15,8 +15,8 @@ describe("Checklists: validación del contrato, sin acceso SQL", () => {
     expect(FindChecklistClientsSchema.parse({ q: " póL " })).toEqual({ q: "póL" });
   });
 
-  it("CA-03 no acepta texto de cliente, versión ni responsable enviados por el navegador", () => {
-    for (const extras of [{ clientName: "Cliente" }, { ownerId: clientId }, { versionNumber: 2 }]) {
+  it("CA-03 A3c no acepta el ID del responsable, datos ni autoridad del navegador", () => {
+    for (const extras of [{ clientName: "Cliente" }, { ownerId: " " }, { ownerId: clientId }, { versionNumber: 2 }, { ownerName: "Otro" }, { isSuperAdmin: true }]) {
       expect(CreateChecklistSchema.safeParse({ clientId, templateId, ...extras }).success).toBe(false);
     }
     expect(CreateChecklistSchema.safeParse({ templateId, clientId: "cliente escrito" }).success).toBe(false);

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { http, points, renderChecklist, resetHttp } from "./checklistTestHelpers";
 import { EvidencePanel, PointMediaProvider } from "../pages/checklists/ChecklistEvidence";
 import { EditorEnriquecido } from "../pages/queHayDeNuevo/componentes/EditorEnriquecido";
+import { PrivateImageReaderContext } from "../pages/queHayDeNuevo/componentes/archivosPrivados";
 import type { Evidence } from "../pages/checklists/types";
 const checklistId = "55555555-5555-4555-8555-555555555555";
 const evidenceId = "88888888-8888-4888-8888-888888888888";
@@ -52,12 +53,42 @@ describe("P03 · Evidencias", () => {
     http.getBlob.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
     renderChecklist(<PointMediaProvider checklistId={checklistId} pointId={points[0].id} evidence={[image]}><EditorEnriquecido valor={{ type: "doc", content: [{ type: "image", attrs: { fileId: evidenceId, width: 240, alt: "Nota" } }] }} perfil="medio" archivosPrivados soloLectura /></PointMediaProvider>);
     expect(await screen.findByRole("img", { name: "Nota" })).toHaveAttribute("width", "240");
+    expect(screen.getByRole("link", { name: "Abrir imagen: Nota" })).toHaveAttribute("rel", "noopener noreferrer");
     expect(http.getBlob.mock.calls.every(([path]) => path.startsWith("/implementation/checklists/evidence/"))).toBe(true);
   });
   it("CA-20 lector compartido conserva por defecto el endpoint de Novedades", async () => {
     http.getBlob.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
     renderChecklist(<EditorEnriquecido valor={{ type: "doc", content: [{ type: "image", attrs: { fileId: evidenceId, alt: "Histórica" } }] }} perfil="medio" archivosPrivados soloLectura />);
     await screen.findByRole("img", { name: "Histórica" }); expect(http.getBlob).toHaveBeenCalledWith(`/whats-new/files/${evidenceId}`, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(screen.queryByRole("link", { name: "Abrir imagen: Histórica" })).toBeNull();
+  });
+  it("CA-20 Novedades no habilita enlace al usar un lector de imágenes propio", async () => {
+    const read = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    renderChecklist(<PrivateImageReaderContext.Provider value={read}><EditorEnriquecido valor={{ type: "doc", content: [{ type: "image", attrs: { fileId: evidenceId, alt: "Histórica" } }] }} perfil="medio" archivosPrivados soloLectura /></PrivateImageReaderContext.Provider>);
+    await screen.findByRole("img", { name: "Histórica" });
+    expect(read).toHaveBeenCalledWith(evidenceId, expect.any(AbortSignal));
+    expect(screen.queryByRole("link", { name: "Abrir imagen: Histórica" })).toBeNull();
+  });
+  it("A15 captura pegada se inserta entre las dos palabras; la vista de lectura permite ampliarla", async () => {
+    http.getBlob.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    const onChange = vi.fn();
+    const upload = vi.fn().mockResolvedValue({ fileId: image.id, name: "captura.png", mime: "image/png", bytes: 20 });
+    const valor = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "antesdespués" }] }] };
+    const wrap = (readOnly: boolean, value = valor) => <PointMediaProvider checklistId={checklistId} pointId={points[0].id} evidence={[image]}><EditorEnriquecido valor={value} ariaLabel="Nota A15" perfil="medio" archivosPrivados imagenesEnLinea soloLectura={readOnly} cargarArchivo={upload} onChange={onChange} /></PointMediaProvider>;
+    const view = renderChecklist(wrap(false));
+    const box = await screen.findByRole("textbox", { name: "Nota A15" });
+    const editor = (box as HTMLElement & { editor: { commands: { setTextSelection(n: number): void } } }).editor;
+    editor.commands.setTextSelection(6);
+    fireEvent.paste(box, { clipboardData: { getData: () => "", items: [], files: [new File(["image"], "captura.png", { type: "image/png" })] } });
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const updated = onChange.mock.calls.at(-1)![0];
+    expect(updated.content[0].content).toEqual([
+      { type: "text", text: "antes" }, expect.objectContaining({ type: "inlineImage", attrs: expect.objectContaining({ fileId: image.id }) }),
+      { type: "text", text: "después" },
+    ]);
+    view.unmount();
+    renderChecklist(wrap(true, updated));
+    expect(await screen.findByRole("link", { name: "Abrir imagen: captura.png" })).toHaveAttribute("href", "blob:verified-evidence");
   });
   it("CA-20 redimensionar por teclado actualiza el ancho numérico del JSON", async () => {
     http.getBlob.mockResolvedValue(new Blob(["png"], { type: "image/png" })); const onChange = vi.fn();

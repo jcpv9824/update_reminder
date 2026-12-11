@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ getSqlPool: vi.fn(), execute: vi.fn(), transaction: vi.fn(), input: vi.fn() }));
 vi.mock("../lib/sql", () => ({ getSqlPool: mock.getSqlPool }));
 vi.mock("../lib/sqlTransaction", () => ({ runSqlTransaction: mock.transaction }));
-import { readChecklist } from "../lib/checklistSqlRepository";
+import { listChecklists, readChecklist, readChecklistHistory } from "../lib/checklistSqlRepository";
 
 const id = "10000000-0000-4000-8000-000000000001";
 const templateId = "10000000-0000-4000-8000-000000000002";
@@ -41,5 +41,26 @@ describe("Checklists API-04 · snapshot de lectura", () => {
     await expect(readChecklist({ ...actor, canView: false }, id)).rejects.toMatchObject({ status: 403 });
     expect(mock.getSqlPool).not.toHaveBeenCalled();
     expect(mock.execute).not.toHaveBeenCalled();
+  });
+  it("A3b filtra ambiente NULL y devuelve los modos de plantillas sin enumerar responsables asignables", async () => {
+    const templates = [
+      { id, name: "Sin ambiente", number: 1, defaultEnvironment: null, askEnvironmentOnCreate: false },
+      { id: templateId, name: "Elegir", number: 1, defaultEnvironment: null, askEnvironmentOnCreate: true },
+    ];
+    mock.execute.mockResolvedValue({ recordsets: [[{ all: 1, ready: 1, inProgress: 1, completed: 0 }], [head], templates, []] });
+    const result = await listChecklists({ ...actor, canCreate: true }, { page: 1, environment: "none" });
+    expect(mock.input).toHaveBeenCalledWith("environment", expect.anything(), "none");
+    expect(mock.execute.mock.calls[0][0]).toContain("(@environment='none' AND c.environment IS NULL)");
+    expect(result).not.toHaveProperty("assignableOwners");
+    expect(result.availableTemplates).toMatchObject([{ environmentMode: "none", environment: null }, { environmentMode: "ask", environment: null }]);
+  });
+  it("P6 proyecta en el historial el avance guardado sin exponer el JSON de auditoría", async () => {
+    const event = { id, action: "checklist_saved", at: new Date(), actorName: "Responsable", checkedCount: 2, pointCount: 4 };
+    mock.execute.mockResolvedValueOnce({ recordsets: [[{ id }], [event]] });
+    await expect(readChecklistHistory(actor, id)).resolves.toEqual([event]);
+    const statement = mock.execute.mock.calls[0][0];
+    expect(statement).toContain("JSON_VALUE(l.metadata_json,'$.checkedCount')");
+    expect(statement).toContain("JSON_VALUE(l.metadata_json,'$.pointCount')");
+    expect(statement).not.toContain("l.metadata_json AS");
   });
 });

@@ -6,14 +6,16 @@ import { hasPermissionWithRoleDefinitions, resolveRoleDefinitionsForUser } from 
 import { ChecklistError } from "../lib/checklistDomain";
 import { CreateChecklistSchema, SaveChecklistSchema } from "../lib/checklistRequestSchemas";
 import { TemplateEntityIdSchema } from "../lib/checklistTemplateSchemas";
-import { listChecklists, readChecklist, type ChecklistActor } from "../lib/checklistSqlRepository";
+import { listChecklists, readChecklist, readChecklistHistory, type ChecklistActor } from "../lib/checklistSqlRepository";
 import { changeChecklistStatus, createChecklist, saveChecklist } from "../lib/checklistSqlWriteRepository";
-import { findChecklistErpClients } from "../lib/checklistErpClients";
+import { findChecklistErpClients, getChecklistErpClient } from "../lib/checklistErpClients";
 
 type Handler = (req: HttpRequest, actor: ChecklistActor) => Promise<unknown>;
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 const filters = z.object({
-  status: z.enum(["in_progress", "completed"]).optional(),
+  status: z.enum(["in_progress", "ready", "completed"]).optional(),
+  environment: z.enum(["testing", "production", "demo", "none"]).optional(),
+  ownerId: z.string().trim().min(1).max(150).optional(),
   q: z.string().trim().max(200).optional(),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
 }).strict();
@@ -66,9 +68,14 @@ export function createChecklistHandlers(io = deps) {
   return {
     list: wrap("view", (req, actor) => io.list(actor, filters.parse(Object.fromEntries(req.query)))),
     search: wrap("create", async (req, actor) => ({ items: await io.search(actor, Object.fromEntries(req.query)) })),
+    client: wrap("create", (req, actor) => getChecklistErpClient({ ...actor, canCreate: actor.canCreate || actor.isSuperAdmin }, id(req))),
+    history: wrap("view", async (req, actor) => ({ items: await readChecklistHistory(actor, id(req)) })),
     create: wrap("create", async (req, actor) => io.create(actor, CreateChecklistSchema.parse(await json(req))), 201),
     read: wrap("view", (req, actor) => io.read(actor, id(req))),
-    save: wrap("view", async (req, actor) => io.save(actor, id(req), SaveChecklistSchema.parse(await json(req)), false)),
+    save: wrap("view", async (req, actor) => {
+      const { complete, ...body } = SaveChecklistSchema.parse(await json(req));
+      return io.save(actor, id(req), body, complete === true);
+    }),
     complete: wrap("view", async (req, actor) => io.save(actor, id(req), SaveChecklistSchema.parse(await json(req)), true)),
     reopen: wrap("view", (req, actor) => io.status(actor, id(req), "reopen")),
     remove: wrap("view", (req, actor) => io.status(actor, id(req), "delete"), 204),
@@ -81,6 +88,8 @@ export function registerImplementationChecklistRoutes() {
   app.http("implementationChecklists", { route: root, authLevel: "anonymous", methods: ["GET","POST"],
     handler: (req) => req.method === "GET" ? h.list(req) : h.create(req) });
   app.http("implementationChecklistClientSearch", { route: `${root}/client-search`, authLevel: "anonymous", methods: ["GET"], handler: h.search });
+  app.http("implementationChecklistClient", { route: `${root}/erp-client/{id}`, authLevel: "anonymous", methods: ["GET"], handler: h.client });
+  app.http("implementationChecklistHistory", { route: `${root}/{id}/history`, authLevel: "anonymous", methods: ["GET"], handler: h.history });
   app.http("implementationChecklistResource", { route: `${root}/{id}`, authLevel: "anonymous", methods: ["GET","PUT","DELETE"],
     handler: (req) => req.method === "GET" ? h.read(req) : req.method === "PUT" ? h.save(req) : h.remove(req) });
   app.http("implementationChecklistComplete", { route: `${root}/{id}/complete`, authLevel: "anonymous", methods: ["POST"], handler: h.complete });

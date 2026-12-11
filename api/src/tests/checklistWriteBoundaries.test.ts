@@ -36,9 +36,9 @@ beforeEach(() => {
   mock.readDetail.mockResolvedValue({ id });
   mock.query.mockImplementation(async (statement: string) => {
     if (statement.includes("c.row_version AS rowVersion")) return { recordset: [current] };
-    if (statement.includes("template_point_id AS pointId FROM")) return { recordset: [{ pointId }] };
+    if (statement.includes("SELECT template_point_id AS pointId,notes_json AS notesJson")) return { recordset: [{ pointId, notesJson: null }] };
     if (statement.includes("SELECT TOP (2)")) return { recordset: [] };
-    if (statement.includes("v.id AS versionId")) return { recordset: [{ versionId, requiresEnvironment: false }] };
+    if (statement.includes("v.id AS versionId")) return { recordset: [{ versionId, requiresEnvironment: false, defaultEnvironment: null, askEnvironmentOnCreate: false }] };
     if (statement.includes("SELECT template_id AS templateId")) return { recordset: [{ templateId }] };
     return { recordset: [] };
   });
@@ -57,7 +57,8 @@ describe("Checklists: límites del repositorio de escritura con transacción sim
   it("CA-11 al administrador sí le permite guardar y deja actor de auditoría", async () => {
     const admin = { ...actor, id: "administrador", isSuperAdmin: true };
     await expect(saveChecklist(admin, id, input, false)).resolves.toEqual({ id });
-    expect(mock.audit).toHaveBeenCalledWith(db, expect.objectContaining({ action: "checklist_saved", performedBy: admin.id, entityId: id }));
+    expect(mock.audit).toHaveBeenCalledWith(db, expect.objectContaining({ action: "checklist_saved", performedBy: admin.id, entityId: id,
+      metadata: { checkedCount: 0, pointCount: 1 } }));
   });
 
   it("CA-13 no confirma cambios parciales de una finalización incompleta", async () => {
@@ -71,7 +72,7 @@ describe("Checklists: límites del repositorio de escritura con transacción sim
   it("CA-20 conserva una imagen privada verificada y su tamaño en notas del mismo punto", async () => {
     const query = mock.query.getMockImplementation()!;
     mock.query.mockImplementation((statement: string) => statement.includes("e.verified_at AS verifiedAt")
-      ? { recordset: [{ id: imageId, pointId, status: "pending", kind: "image", createdBy: actor.id, verifiedAt: open }] }
+      ? { recordset: [{ id: imageId, pointId, status: "pending", kind: "image", createdBy: actor.id, verifiedAt: open, sizeBytes: 4_000_000 }] }
       : query(statement));
     await saveChecklist(actor, id, {
       ...input, evidence: { add: [imageId], remove: [] },
@@ -82,6 +83,52 @@ describe("Checklists: límites del repositorio de escritura con transacción sim
       content: [{ type: "image", attrs: { fileId: imageId, width: 280 } }],
     });
     expect(encoded).not.toContain('"src"');
+  });
+
+  it.each([5_000_000, 5_000_001, null])("A15 valida el tamaño real de una captura en mitad del texto (%s bytes)", async (sizeBytes) => {
+    const query = mock.query.getMockImplementation()!;
+    mock.query.mockImplementation((statement: string) => statement.includes("e.verified_at AS verifiedAt")
+      ? { recordset: [{ id: imageId, pointId, status: "pending", kind: "image", createdBy: actor.id, verifiedAt: open, sizeBytes }] }
+      : query(statement));
+    const content = [
+      { type: "text", text: "Antes " },
+      { type: "inlineImage", attrs: { fileId: imageId, width: 280 } },
+      { type: "text", text: " después" },
+    ];
+    const saving = saveChecklist(actor, id, { ...input, evidence: { add: [imageId], remove: [] },
+      points: [{ pointId, checked: true,
+        notes: { type: "doc", content: [{ type: "paragraph", content }] } }],
+    }, false);
+    if (sizeBytes === 5_000_000) {
+      await expect(saving).resolves.toEqual({ id });
+      const encoded = mock.input.mock.calls.find(([name]) => name === "points")?.[2] as string;
+      expect(JSON.parse(JSON.parse(encoded)[0].notesJson)).toMatchObject({ content: [{ type: "paragraph", content }] });
+    } else {
+      await expect(saving).rejects.toMatchObject({
+        status: 400, error: "invalid_notes", message: "Las imágenes dentro de las notas deben pesar como máximo 5 MB.",
+      });
+      expect(writes()).toHaveLength(0);
+      expect(mock.audit).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([false, true])("A15 solo preserva una imagen grande de bloque si ya estaba en la nota (%s)", async (historical) => {
+    const notes = { type: "doc" as const, content: [{ type: "image", attrs: { fileId: imageId } }] };
+    const query = mock.query.getMockImplementation()!;
+    mock.query.mockImplementation((statement: string) => {
+      if (statement.includes("SELECT template_point_id AS pointId,notes_json AS notesJson"))
+        return { recordset: [{ pointId, notesJson: historical ? JSON.stringify(notes) : null }] };
+      if (statement.includes("e.verified_at AS verifiedAt"))
+        return { recordset: [{ id: imageId, pointId, status: "saved", kind: "image", createdBy: actor.id, verifiedAt: open, sizeBytes: 5_000_001 }] };
+      return query(statement);
+    });
+    const operation = saveChecklist(actor, id, { ...input, points: [{ pointId, checked: true, notes }] }, false);
+    if (historical) await expect(operation).resolves.toEqual({ id });
+    else {
+      await expect(operation).rejects.toMatchObject({ status: 400, error: "invalid_notes" });
+      expect(writes()).toHaveLength(0);
+      expect(mock.audit).not.toHaveBeenCalled();
+    }
   });
 
   it.each(["wrong_point", "not_verified"] as const)("CA-20 rechaza una imagen pendiente insegura (%s) sin escribir", async (scenario) => {
@@ -102,6 +149,9 @@ describe("Checklists: límites del repositorio de escritura con transacción sim
     await createChecklist(actor, { clientId, templateId });
     expect(mock.resolveClient).toHaveBeenCalledWith(actor, clientId, db);
     expect(mock.input.mock.calls.some(([name, , value]) => name === "versionId" && value === versionId)).toBe(true);
+    expect(writes()[0][0]).toContain("VALUES(@id,@clientId,@clientName,@templateId,@versionId,@requiresEnvironment,@environment,@creator,@creator)");
+    expect(mock.input.mock.calls.some(([name]) => name === "ownerSourceId")).toBe(false);
+    expect(mock.audit).toHaveBeenCalledWith(db, expect.objectContaining({ action: "checklist_created", metadata: expect.objectContaining({ ownerId: actor.id, environment: null }) }));
     expect(mock.input.mock.calls.some(([name, , value]) => name === "clientName" && value === "Nombre oficial ERP")).toBe(true);
     expect(writes()[0][0]).toContain("WHERE version_id=@versionId AND deleted_at IS NULL");
     expect(mock.audit).toHaveBeenCalledWith(db, expect.objectContaining({ action: "checklist_created" }));

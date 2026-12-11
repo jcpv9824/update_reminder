@@ -1,0 +1,92 @@
+/* Tableros BI y Tipos de tablero BI. Usa los tokens de styles.css (DESIGN_SYSTEM.md). */
+
+.tbi-titulo { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--color-primary); }
+.tbi-miga { margin: 0 0 4px; font-size: 12px; color: var(--color-text-muted); }
+
+.tbi-pasos { display: flex; list-style: none; padding: 0; margin: 0 0 16px; }
+.tbi-paso {
+  flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  font-size: 13px; color: var(--color-text-muted); border-bottom: 3px solid #eef0f3;
+}
+.tbi-paso-numero {
+  width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: #eef0f3; font-size: 12px; font-weight: 600;
+}
+.tbi-paso-actual { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
+.tbi-paso-actual .tbi-paso-numero { background: var(--color-primary); color: #fff; }
+.tbi-paso-hecho { color: var(--color-success); border-bottom-color: var(--color-success); }
+.tbi-paso-hecho .tbi-paso-numero { background: var(--color-success); color: #fff; }
+
+.tbi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.tbi-grid label, .tbi-agregar label { font-size: 13px; }
+.tbi-requerido { color: var(--color-error); margin-left: 2px; }
+
+.tbi-pie { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+.tbi-pie .tbi-nota { margin-right: auto; font-size: 12px; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 6px; }
+.tbi-pie button, .tbi-boton { display: inline-flex; align-items: center; gap: 6px; }
+
+.tbi-chequeos { list-style: none; padding: 0; margin: 10px 0; font-size: 13px; }
+.tbi-chequeos li { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
+.tbi-chequeo-ok { color: var(--color-success); flex: none; }
+.tbi-chequeo-warn { color: #8a6d1f; flex: none; }
+.tbi-chequeo-error { color: var(--color-error); flex: none; }
+
+.tbi-conexion {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap; font-size: 13px;
+  background: #f7f9fc; border: 1px solid var(--color-border); border-radius: 8px; padding: 8px 12px; margin-bottom: 14px;
+}
+.tbi-conexion-icono { color: var(--color-success); }
+.tbi-conexion-espacio { flex: 1; }
+
+.tbi-seccion-titulo { font-size: 15px; margin: 16px 0 10px; color: var(--color-primary); }
+.tbi-seccion-titulo:first-child { margin-top: 0; }
+
+.tbi-actual {
+  border: 1px solid var(--color-border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
+  display: flex; gap: 10px; align-items: center;
+}
+.tbi-actual-url {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace; font-size: 12px; color: var(--color-text-muted);
+}
+.tbi-etiqueta { display: inline-flex; align-items: center; font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #eef0f3; color: var(--color-text-muted); white-space: nowrap; }
+.tbi-vacio { font-size: 13px; color: var(--color-text-muted); }
+
+.tbi-agregar { display: grid; grid-template-columns: 220px 1fr; gap: 12px; align-items: end; }
+.tbi-agregar-acciones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+.tbi-vista-previa { margin-top: 10px; }
+.tbi-vista-previa-encabezado { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--color-text-muted); }
+.tbi-vista-previa iframe { width: 100%; height: 420px; border: 1px solid var(--color-border); border-radius: 8px; margin-top: 6px; }
+
+.tbi-busqueda { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.tbi-busqueda input { flex: 1; }
+.tbi-contador { white-space: nowrap; }
+.tbi-tabla-usuarios { max-height: 360px; overflow: auto; border: 1px solid var(--color-border); border-radius: 6px; }
+.tbi-tabla-usuarios table { border: 0; }
+.tbi-tabla-usuarios th { position: sticky; top: 0; z-index: 1; }
+.tbi-col-casilla { width: 40px; }
+.tbi-casilla { width: 18px; height: 18px; accent-color: var(--color-primary); cursor: pointer; }
+
+.tbi-resumen { list-style: none; padding: 0; margin: 0; }
+.tbi-resumen li { padding: 6px 0; border-bottom: 1px solid #eceeef; }
+.tbi-resumen li:last-child { border-bottom: 0; }
+.tbi-resumen ul { margin: 4px 0 0; padding-left: 20px; }
+
+.tbi-dialogo-fondo {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); display: flex; align-items: center; justify-content: center; z-index: 1000;
+}
+.tbi-dialogo { background: var(--color-card); border-radius: 8px; padding: 24px; max-width: 560px; width: calc(100% - 32px); max-height: 90vh; overflow: auto; }
+.tbi-dialogo h2 { margin: 0 0 12px; font-size: 18px; color: var(--color-primary); }
+
+.tbi-tipos-tabla td code, .tbi-actual code { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; }
+.tbi-orden { display: inline-flex; gap: 4px; }
+.tbi-orden button, .tbi-tipos-tabla button { padding: 3px 8px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.tbi-formulario-tipo { border: 1px dashed var(--color-border); border-radius: 6px; padding: 12px; margin-top: 12px; }
+.tbi-formulario-tipo h2 { font-size: 15px; margin: 0 0 8px; color: var(--color-primary); }
+.tbi-formulario-tipo-campos { display: grid; grid-template-columns: 1fr 1fr 160px; gap: 12px; align-items: start; }
+.tbi-formulario-tipo-campos label { font-size: 13px; }
+
+@media (max-width: 900px) {
+  .tbi-grid, .tbi-agregar, .tbi-formulario-tipo-campos { grid-template-columns: 1fr; }
+}

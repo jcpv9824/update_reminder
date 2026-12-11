@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { CreateTemplateSchema, SaveTemplateVersionSchema, TemplateIdParamsSchema, TemplateVersionParamsSchema } from "../lib/checklistTemplateSchemas";
+import { CreateTemplateSchema, SaveTemplateVersionSchema, TemplateDefinitionSchema, TemplateIdParamsSchema, TemplateVersionParamsSchema } from "../lib/checklistTemplateSchemas";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const rowVersion = "AAAAAAAAAAE=";
 const save = () => ({ requiresEnvironment: false, points: [{ title: "Punto" }], rowVersion });
 
 describe("Plantillas · contratos de solicitud (no HTTP)", () => {
+  it("D7 omite el ambiente por defecto y valida los modos sin ambigüedad", () => {
+    const template = { name: "Plantilla", points: [{ title: "Paso" }] };
+    expect(TemplateDefinitionSchema.parse(template)).toMatchObject({ environmentMode: "none", environment: null });
+    expect(TemplateDefinitionSchema.parse({ ...template, environmentMode: "ask" })).toMatchObject({ environmentMode: "ask", environment: null });
+    expect(TemplateDefinitionSchema.parse({ ...template, environmentMode: "fixed", environment: "test" })).toMatchObject({ environmentMode: "fixed", environment: "test" });
+    for (const invalid of [
+      { environmentMode: "fixed" }, { environmentMode: "fixed", environment: null },
+      { environmentMode: "ask", environment: "production" }, { environmentMode: "none", environment: "test" },
+      { environment: "demo" }, { environmentMode: "fixed", environment: "testing" },
+      { environmentMode: "ask", defaultEnvironment: "test" },
+    ]) expect(TemplateDefinitionSchema.safeParse({ ...template, ...invalid }).success).toBe(false);
+  });
   it("CA-33 / RN-30 recorta el nombre y exige 1–150 caracteres", () => {
     expect(CreateTemplateSchema.parse({ name: "  Migración  " })).toEqual({ name: "Migración" });
     for (const name of ["", "   ", "x".repeat(151)]) expect(CreateTemplateSchema.safeParse({ name }).success).toBe(false);

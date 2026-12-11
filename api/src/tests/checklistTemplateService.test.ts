@@ -3,9 +3,11 @@ import { createChecklistTemplateService } from "../lib/checklistTemplateService"
 const id = "11111111-1111-4111-8111-111111111111";
 const versionId = "22222222-2222-4222-8222-222222222222";
 const actor = { id: "user", email: "user@example.invalid", canManageTemplates: true, isSuperAdmin: false };
-const store = { list: vi.fn(), read: vi.fn(), execute: vi.fn() };
+const store = { list: vi.fn(), read: vi.fn(), history: vi.fn(), execute: vi.fn() };
+const savedMetadata = { defaultEnvironment: "test", askEnvironmentOnCreate: false, environmentReviewRequired: true,
+  rowVersion: "AAAAAAAAAAE=", updatedAt: "2026-11-26T15:00:00.000Z" };
 const record = () => ({ id, name: "Migración", deleted: false, createdAt: "2026-11-26T15:00:00.000Z", versions: [{ id: versionId, number: 1, status: "editing" as const,
-  requiresEnvironment: false, uses: 0, deleted: false, rowVersion: "AAAAAAAAAAE=", points: [] }], internalSqlKey: 33 });
+  requiresEnvironment: false, uses: 0, deleted: false, rowVersion: "AAAAAAAAAAE=", points: [] }], ...savedMetadata, internalSqlKey: 33 });
 describe("Plantillas · servicio con puerto simulado (sin HTTP/SQL)", () => {
   beforeEach(() => Object.values(store).forEach((fn) => fn.mockReset()));
   it("CA-32 niega lecturas y escrituras sin acceso antes del repositorio", async () => {
@@ -21,8 +23,8 @@ describe("Plantillas · servicio con puerto simulado (sin HTTP/SQL)", () => {
   it("API-22 devuelve un DTO explícito, sin claves internas ni versiones eliminadas", async () => {
     const row = record(); store.read.mockResolvedValue({ ...row, versions: [...row.versions, { ...row.versions[0], id: "deleted", number: 2, deleted: true }] });
     const result = await createChecklistTemplateService(store).get(actor, id);
-    expect(result).toEqual({ id, name: "Migración", currentVersion: null, uses: 0, createdAt: row.createdAt, canDelete: false,
-      versions: [{ id: versionId, number: 1, status: "editing", requiresEnvironment: false, uses: 0, rowVersion: "AAAAAAAAAAE=" }] });
+    expect(result).toEqual({ id, name: "Migración", currentVersion: null, uses: 0, createdAt: row.createdAt, canDelete: false, ...savedMetadata, environmentMode: "fixed", environment: "test", currentPoints: [],
+      versions: [{ id: versionId, number: 1, status: "editing", requiresEnvironment: false, uses: 0, rowVersion: "AAAAAAAAAAE=", publishedAt: null, publishedByName: null }] });
     expect(JSON.stringify(result)).not.toContain("internalSqlKey");
   });
   it("API-25 devuelve puntos, nombre de plantilla y versión con ROWVERSION", async () => {
@@ -37,7 +39,8 @@ describe("Plantillas · servicio con puerto simulado (sin HTTP/SQL)", () => {
   });
   it("CA-32 API-21 no usa autor como dueño y devuelve el recurso releído del repositorio", async () => {
     store.execute.mockResolvedValue(record());
-    const result = await createChecklistTemplateService(store).create(actor, { name: " Migración " });
-    expect(result.id).toBe(id); expect(store.execute).toHaveBeenCalledWith(actor, "create", { input: { name: "Migración" } });
+    const result = await createChecklistTemplateService(store).create(actor, { name: " Migración ", environmentMode: "fixed", environment: "test", points: [{ title: "Paso" }] });
+    expect(result).toMatchObject({ id, environmentMode: "fixed", environment: "test" });
+    expect(store.execute).toHaveBeenCalledWith(actor, "create", { input: { name: "Migración", environmentMode: "fixed", environment: "test", points: [{ title: "Paso", detail: null }] } });
   });
 });

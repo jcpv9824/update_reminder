@@ -3,6 +3,13 @@ import { buildSqlAuditRecord } from "../lib/auditSqlWriter";
 import { buildPasswordResetOutboxRecord } from "../lib/notificationOutboxSqlRepository";
 
 describe("SQL audit and notification outbox contracts", () => {
+  it.each(["checklist_saved", "checklist_completed"])("P6 conserva solo el avance numérico de %s en SQL", (action) => {
+    const input = { entityType: "implementation_checklist", entityId: "checklist-1", action,
+      performedBy: "user-1", performedByEmail: "user@example.test" };
+    const persisted = buildSqlAuditRecord({ ...input, metadata: { checkedCount: 2, pointCount: 4, notes: "Texto privado" } });
+    expect(persisted.metadataJson).toBe('{"checkedCount":2,"pointCount":4}');
+    expect(buildSqlAuditRecord({ ...input, metadata: { checkedCount: "2", pointCount: 101 } }).metadataJson).toBeNull();
+  });
   it("serializes only allowlisted audit data and classifies actor email as confidential", () => {
     const record = buildSqlAuditRecord({
       entityType: "user", entityId: "user-1", action: "password_reset_requested",
