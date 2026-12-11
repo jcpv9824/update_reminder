@@ -40,7 +40,7 @@ const SEED: BiDashboardType[] = [
   { id: 2, name: "BI Comercial", jsonType: "Comercial", menuCode: "INF25", sortOrder: 2, active: true, used: false, rowVersion: "AAAAAAAAB9I=" },
   { id: 3, name: "BI Inventarios", jsonType: "Inventario", menuCode: "INF29", sortOrder: 3, active: true, used: false, rowVersion: "AAAAAAAAB9M=" },
 ];
-const confirmationToken = biDashboardConfirmationToken(dashboardsFingerprint(RAW_ONE), SEED);
+const confirmationToken = biDashboardConfirmationToken(DATABASE, dashboardsFingerprint(RAW_ONE), SEED);
 
 function memoryStore(overrides: Partial<Record<number, Partial<BiDashboardType>>> = {}): BiDashboardTypeStore {
   const types = SEED.map((type) => ({ ...type, ...(overrides[type.id] ?? {}) }));

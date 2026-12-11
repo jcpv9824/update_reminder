@@ -41,7 +41,7 @@ const SEED: BiDashboardType[] = [
   { id: 2, name: "BI Comercial", jsonType: "Comercial", menuCode: "INF25", sortOrder: 2, active: true, used: false, rowVersion: "AAAAAAAAB9I=" },
   { id: 3, name: "BI Inventarios", jsonType: "Inventario", menuCode: "INF29", sortOrder: 3, active: true, used: false, rowVersion: "AAAAAAAAB9M=" },
 ];
-const confirmationToken = (raw: string | null) => biDashboardConfirmationToken(dashboardsFingerprint(raw), SEED);
+const confirmationToken = (raw: string | null) => biDashboardConfirmationToken(database, dashboardsFingerprint(raw), SEED);
 
 function memoryStore(overrides: Partial<Record<number, Partial<BiDashboardType>>> = {}, options: { failReservation?: boolean } = {}) {
   const types = SEED.map((type) => ({ ...type, ...(overrides[type.id] ?? {}) }));
@@ -158,11 +158,21 @@ describe("checkBiDatabase", () => {
     const token = confirmationToken(RAW_ONE);
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(token).not.toBe(rawHash);
-    expect(token).toBe(biDashboardConfirmationToken(rawHash, [...SEED].reverse()));
+    expect(token).toBe(biDashboardConfirmationToken(database, rawHash, [...SEED].reverse()));
     expect(token).not.toBe(confirmationToken("[]"));
     for (const change of [{ rowVersion: "AAAAAAAAB9M=" }, { menuCode: "INF99" }, { jsonType: "Otro" }, { active: false }]) {
-      expect(token).not.toBe(biDashboardConfirmationToken(rawHash, [{ ...SEED[0], ...change }, ...SEED.slice(1)]));
+      expect(token).not.toBe(biDashboardConfirmationToken(database, rawHash, [{ ...SEED[0], ...change }, ...SEED.slice(1)]));
     }
+  });
+
+  it("normaliza el servidor y su puerto por defecto, conserva el nombre SQL exacto y omite credenciales", () => {
+    const rawHash = dashboardsFingerprint(RAW_ONE);
+    const base = { ...database, server: "sql-qa.ejemplo.com" };
+    const equivalent = CompanyDatabaseSchema.parse({ ...database, server: "  SQL-QA.EJEMPLO.COM,01433  ",
+      databaseName: " DEMO-DB ", username: "otra_cuenta_qa", password: "credencial-ficticia-distinta" });
+    const token = biDashboardConfirmationToken(base, rawHash, SEED);
+    expect(token).toBe(biDashboardConfirmationToken(equivalent, rawHash, SEED));
+    expect(token).not.toBe(biDashboardConfirmationToken({ ...base, databaseName: "demo-db" }, rawHash, SEED));
   });
 
   it("CA-05 base correcta con un código de tipo faltante: forma exacta del ejemplo databaseCheckOk", async () => {
@@ -481,6 +491,24 @@ describe("applyBiDashboards", () => {
     expect(error).toMatchObject({ status: 409, details: { stage: "confirmation", stale: true, databaseChanged: false } });
     expect(typeStore.reserveForApply).not.toHaveBeenCalled();
     expect(db.plans).toEqual([]);
+  });
+
+  it.each([
+    { server: "otra-compania.ejemplo.com,54103", databaseName: "DEMO-DB" },
+    { server: SQL_SERVER, databaseName: "OTRA-DB" },
+    { server: "sql-qa.ejemplo.com,54104", databaseName: "DEMO-DB" },
+  ])("rechaza confirmar un destino distinto con el mismo JSON y catálogo: %j", async (destination) => {
+    const original = fakeDatabase();
+    const other = fakeDatabase({ inspection: { databaseName: destination.databaseName } });
+    const typeStore = memoryStore();
+    const checked = await checkBiDatabase(database, { openDatabase: original.openDatabase, typeStore });
+    const error = await rejection(applyBiDashboards(applyInput({
+      database: { ...database, ...destination }, confirmationToken: checked.fingerprint,
+    }), { openDatabase: other.openDatabase, typeStore }));
+    expect(error).toMatchObject({ status: 409, details: { stage: "confirmation", stale: true, databaseChanged: false } });
+    expect(typeStore.reserveForApply).not.toHaveBeenCalled();
+    expect(other.plans).toEqual([]);
+    expect(other.state.raw).toBe(RAW_ONE);
   });
 
   // ---------------------------------------------------------------- CA-10

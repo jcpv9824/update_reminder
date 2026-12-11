@@ -17,7 +17,7 @@ import {
 } from "./biDashboardContract";
 import { dashboardsFingerprint, mergeDashboards, parseDashboardsJson, type StoredDashboard } from "./biDashboardJson";
 import { normalizeDashboardUrl } from "./biDashboardLink";
-import { CommitOutcomeUnknownError, databaseErrorMessage, type CompanyDatabase } from "./companyDatabase";
+import { CommitOutcomeUnknownError, databaseErrorMessage, parseServer, type CompanyDatabase } from "./companyDatabase";
 
 /*
   Tableros BI — servicio (ESPEC §3.2, §6).
@@ -47,11 +47,18 @@ function activeTypes(types: BiDashboardType[]): BiDashboardType[] {
   return types.filter((type) => type.active).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
 }
 
-/** El valor opaco del asistente confirma tanto el JSON observado como el catálogo revisado. */
-export function biDashboardConfirmationToken(rawFingerprint: string, types: readonly BiDashboardType[]): string {
+/** La confirmación cubre el destino, el JSON observado y el catálogo revisado; nunca credenciales. */
+export function biDashboardConfirmationToken(
+  target: Pick<CompanyDatabase, "server" | "databaseName">,
+  rawFingerprint: string,
+  types: readonly BiDashboardType[],
+): string {
+  const { host, port } = parseServer(target.server);
+  // DNS es insensible a mayúsculas. SQL Server puede distinguirlas según su colación.
+  const identity = [host.toLowerCase(), port, target.databaseName];
   const snapshot = types.filter(({ active }) => active).sort((a, b) => a.id - b.id)
     .map(({ id, rowVersion, menuCode, jsonType }) => [id, rowVersion, menuCode, jsonType]);
-  return createHash("sha256").update(JSON.stringify(["portal-sag-web:bi-confirmation:v1", rawFingerprint, snapshot])).digest("hex");
+  return createHash("sha256").update(JSON.stringify(["portal-sag-web:bi-confirmation:v2", identity, rawFingerprint, snapshot])).digest("hex");
 }
 
 /** Error con la garantía explícita de que la base de la compañía no cambió. */
@@ -172,7 +179,7 @@ export async function checkBiDatabase(database: CompanyDatabase, deps: BiDashboa
     checks: evaluation.checks,
     blocking: evaluation.blocking,
     dashboards: evaluation.items.map((item) => ({ id: item.id, tipo: item.tipo, url: item.url })),
-    fingerprint: evaluation.blocking ? "" : biDashboardConfirmationToken(dashboardsFingerprint(inspection.rawJson), types),
+    fingerprint: evaluation.blocking ? "" : biDashboardConfirmationToken(database, dashboardsFingerprint(inspection.rawJson), types),
     types: evaluation.types,
   };
 }
@@ -244,7 +251,7 @@ export async function applyBiDashboards(input: ApplyInput, deps: BiDashboardSetu
       throw new BiDashboardError(first.message, 409, { stage: "database", databaseChanged: false });
     }
     const expectedFingerprint = dashboardsFingerprint(inspection.rawJson);
-    if (biDashboardConfirmationToken(expectedFingerprint, types) !== input.confirmationToken) {
+    if (biDashboardConfirmationToken(database, expectedFingerprint, types) !== input.confirmationToken) {
       throw new BiDashboardError(MESSAGES.stale, 409, { stale: true, stage: "confirmation", databaseChanged: false });
     }
     const missingInDatabase = selected

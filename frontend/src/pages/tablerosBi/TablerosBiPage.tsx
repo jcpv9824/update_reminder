@@ -139,8 +139,9 @@ export default function TablerosBiPage() {
   const [verificando, setVerificando] = useState(false);
 
   // Paso 3
-  const [usuarios, setUsuarios] = useState<UsersResponse | null>(null);
+  const [respuestaUsuarios, setRespuestaUsuarios] = useState<{ checkId: number; data: UsersResponse } | null>(null);
   const usuariosDe = useRef<number | null>(null);
+  const solicitudUsuarios = useRef(0);
   const [cargandoUsuarios, setCargandoUsuarios] = useState(false);
   const [errorUsuarios, setErrorUsuarios] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
@@ -187,13 +188,21 @@ export default function TablerosBiPage() {
     // Cualquier cambio invalida la prueba de conexión.
     setCheck(null);
     setMensajeConexion(null);
+    invalidarUsuarios();
+  }
+
+  function invalidarUsuarios() {
+    ++solicitudUsuarios.current;
+    usuariosDe.current = null;
+    setRespuestaUsuarios(null);
+    setCargandoUsuarios(false);
+    setErrorUsuarios(null);
+    setSeleccion(new Set());
   }
 
   function reiniciarTrabajo() {
     setPendientes([]);
-    setSeleccion(new Set());
-    setUsuarios(null);
-    usuariosDe.current = null;
+    invalidarUsuarios();
     setBusqueda("");
     setTipoId("");
     setEnlace("");
@@ -213,6 +222,7 @@ export default function TablerosBiPage() {
     setPaso(1);
     setConfirmando(false);
     if (opciones.reiniciar) reiniciarTrabajo();
+    else invalidarUsuarios();
     const problema = validateDatabase(database);
     if (problema) {
       setMensajeConexion({ tipo: "error", texto: problema });
@@ -322,24 +332,34 @@ export default function TablerosBiPage() {
 
   // ------------------------------------------------------------ Paso 3
   async function cargarUsuarios() {
+    if (!check?.fingerprint || check.blocking || probando) return;
+    // La secuencia se invalida de forma síncrona al cambiar de conexión o iniciar otra revisión.
+    const solicitud = ++solicitudUsuarios.current;
     usuariosDe.current = checkId;
+    setRespuestaUsuarios(null);
     setCargandoUsuarios(true);
     setErrorUsuarios(null);
     try {
       const respuesta = await tablerosBiApi.users(databasePayload(database));
-      setUsuarios(respuesta);
+      if (solicitudUsuarios.current !== solicitud) return;
+      setRespuestaUsuarios({ checkId, data: respuesta });
       // Solo quedan marcados los que siguen en la lista.
       const ids = new Set(respuesta.users.map((u) => u.id));
       setSeleccion((actual) => new Set([...actual].filter((id) => ids.has(id))));
     } catch (error) {
+      if (solicitudUsuarios.current !== solicitud) return;
       usuariosDe.current = null;
       setErrorUsuarios(messageOf(error));
     } finally {
-      setCargandoUsuarios(false);
+      if (solicitudUsuarios.current === solicitud) setCargandoUsuarios(false);
     }
   }
 
+  const usuarios = check?.fingerprint && respuestaUsuarios?.checkId === checkId ? respuestaUsuarios.data : null;
   const listaUsuarios = usuarios?.users ?? [];
+  const idsUsuarios = useMemo(() => new Set(usuarios?.users.map((u) => u.id)), [usuarios]);
+  const seleccionUsuariosVigente = seleccion.size === 0 || (usuarios !== null
+    && [...seleccion].every((id) => idsUsuarios.has(id)));
   const indiceBusqueda = useMemo(() => new Map(listaUsuarios.map((u) => [u.id, textoBusqueda(u)])), [listaUsuarios]);
   const visibles = useMemo(() => {
     const terminos = sinTildes(busqueda).split(/\s+/).filter(Boolean);
@@ -352,6 +372,7 @@ export default function TablerosBiPage() {
   const todosVisiblesMarcados = visibles.length > 0 && visibles.every((u) => seleccion.has(u.id));
 
   function alternarUsuario(id: number) {
+    if (!idsUsuarios.has(id)) return;
     setSeleccion((actual) => {
       const nueva = new Set(actual);
       if (nueva.has(id)) nueva.delete(id); else nueva.add(id);
@@ -360,6 +381,7 @@ export default function TablerosBiPage() {
   }
 
   function alternarVisibles() {
+    if (!usuarios) return;
     setSeleccion((actual) => {
       const nueva = new Set(actual);
       if (todosVisiblesMarcados) visibles.forEach((u) => nueva.delete(u.id));
@@ -381,7 +403,7 @@ export default function TablerosBiPage() {
     && pendientes.every((p) => p.fingerprint === check.fingerprint));
 
   async function aplicar() {
-    if (!check || !canApply || !seleccionVigente || check.blocking || probando || aplicando) return;
+    if (!check || !canApply || !seleccionVigente || !seleccionUsuariosVigente || check.blocking || probando || aplicando) return;
     setAplicando(true);
     setMensajeGeneral(null);
     try {
@@ -431,6 +453,8 @@ export default function TablerosBiPage() {
   }
 
   function irA(destino: Paso) {
+    if (destino === 1) invalidarUsuarios();
+    if (destino === 4 && !seleccionUsuariosVigente) return;
     setMensajeGeneral(null);
     setVistaPrevia(null);
     setPaso(destino);
@@ -676,7 +700,7 @@ export default function TablerosBiPage() {
 
             <div className="tbi-pie">
               <button type="button" onClick={() => irA(2)}><ArrowLeft size={16} aria-hidden="true" />Atrás</button>
-              <button type="button" className="primario" onClick={() => irA(4)} disabled={cargandoUsuarios && !usuarios}>Continuar<ArrowRight size={16} aria-hidden="true" /></button>
+              <button type="button" className="primario" onClick={() => irA(4)} disabled={(cargandoUsuarios && !usuarios) || !seleccionUsuariosVigente}>Continuar<ArrowRight size={16} aria-hidden="true" /></button>
             </div>
           </section>
         ) : null}
@@ -718,7 +742,7 @@ export default function TablerosBiPage() {
                     type="button"
                     className="primario"
                     onClick={() => setConfirmando(true)}
-                    disabled={!canApply || aplicando || probando || !seleccionVigente || check.blocking}
+                    disabled={!canApply || aplicando || probando || !seleccionVigente || !seleccionUsuariosVigente || check.blocking}
                     title={canApply ? undefined : MSG.sinPermiso}
                   >
                     <DatabaseZap size={16} aria-hidden="true" />Aplicar en la base

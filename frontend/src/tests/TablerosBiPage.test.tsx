@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -491,6 +491,50 @@ describe("Tableros BI · paso 2 Tableros (CA-05, CA-21)", () => {
 
 // ================================================================= CA-22 paso 3
 describe("Tableros BI · paso 3 Usuarios (CA-22)", () => {
+  it("ignora usuarios de una compañía anterior aunque compartan ID y respondan después", async () => {
+    let resolverEmpresaA!: (reply: Reply) => void;
+    const empresaA = new Promise<Reply>((resolve) => { resolverEmpresaA = resolve; });
+    const original = examples.databaseCheckOk;
+    const usuario = examples.users.users[0];
+    on("POST", R.databaseCheck, (_body, n) => ({ body: n === 1 ? original : {
+      ...original, databaseName: "EMPRESA-B", fingerprint: "d".repeat(64),
+    } }));
+    on("POST", R.users, (_body, n) => n === 1 ? empresaA : {
+      body: { ...examples.users, users: [{ ...usuario, name: "Persona empresa B" }] },
+    });
+    renderPage();
+    await conectar();
+    agregar(1, URL_CONTABLE);
+    fireEvent.click(boton("Continuar"));
+    await verTexto("Cargando usuarios...");
+    expect(callsTo(R.users)).toHaveLength(1);
+
+    fireEvent.click(boton("Cambiar conexión"));
+    change(/^Base de datos/, "EMPRESA-B");
+    fireEvent.click(boton("Probar conexión"));
+    await verTexto(MSG.listo);
+    fireEvent.click(boton("Continuar"));
+    agregar(1, URL_CONTABLE);
+    fireEvent.click(boton("Continuar"));
+    await screen.findByRole("row", { name: /Persona empresa B/ });
+    expect(casilla(/Persona empresa B/)).not.toBeChecked();
+    expect(callsTo(R.users)[1].body.database.databaseName).toBe("EMPRESA-B");
+    fireEvent.click(casilla(/Persona empresa B/));
+
+    await act(async () => resolverEmpresaA({
+      body: { ...examples.users, users: [{ ...usuario, name: "Persona empresa A" }] },
+    }));
+    expect(screen.queryByRole("row", { name: /Persona empresa A/ })).not.toBeInTheDocument();
+    expect(casilla(/Persona empresa B/)).toBeChecked();
+    fireEvent.click(boton("Continuar"));
+    await verTexto("Revise antes de aplicar");
+    await confirmarAplicar();
+    await waitFor(() => expect(callsTo(R.apply)).toHaveLength(1));
+    expect(callsTo(R.apply)[0].body).toMatchObject({
+      database: { databaseName: "EMPRESA-B" }, confirmationToken: "d".repeat(64), userIds: [usuario.id],
+    });
+  });
+
   it("carga users con {database}, muestra la tabla, la nota y los tableros agregados", async () => {
     renderPage();
     await irAPaso3();

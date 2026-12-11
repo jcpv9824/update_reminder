@@ -60,7 +60,9 @@ los artefactos de API y frontend deben preservar el resto del despliegue activo.
   tipo desactualizada o un fallo del catálogo no produce escrituras en la
   compañía, y que una confirmación SQL incierta no inventa conteos de permisos.
 - Volver a probar la conexión si la pantalla de BI quedó abierta antes del
-  despliegue: la huella ahora vincula la inspección con el catálogo revisado.
+  despliegue: la huella vincula la inspección con el catálogo revisado y el
+  destino SQL, sin incorporar credenciales. Al cambiar de compañía, el
+  asistente descarta las respuestas de usuarios de una conexión anterior.
   Antes de escribir, el Portal reserva los tipos seleccionados. Tras la
   reserva no se libera el texto del tipo ante un fallo o resultado incierto
   en la compañía; así se conserva la compatibilidad con un tablero que pudo
