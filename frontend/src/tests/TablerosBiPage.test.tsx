@@ -44,7 +44,7 @@ const WIZARD_PATH = "/implementacion/tableros-bi";
 // ---------------------------------------------------------------- fetch simulado
 type Reply = { status?: number; body?: unknown };
 type Call = { method: string; path: string; url: string; body: any };
-type Handler = (body: any, callNumber: number) => Reply;
+type Handler = (body: any, callNumber: number) => Reply | Promise<Reply>;
 
 let calls: Call[] = [];
 let handlers: Record<string, Handler> = {};
@@ -67,7 +67,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {})
   calls.push({ method, path, url, body });
   const n = calls.filter((c) => c.method === method && c.path === path).length;
   const handler = handlers[`${method} ${path}`];
-  const reply: Reply = handler ? handler(body, n) : path === R.roles ? { body: [] } : { status: 404, body: { error: `Sin simular: ${method} ${path}` } };
+  const reply: Reply = handler ? await handler(body, n) : path === R.roles ? { body: [] } : { status: 404, body: { error: `Sin simular: ${method} ${path}` } };
   return new Response(JSON.stringify(reply.body ?? {}), {
     status: reply.status ?? 200,
     headers: { "Content-Type": "application/json" },
@@ -616,7 +616,11 @@ describe("Tableros BI · después de aplicar (CA-24)", () => {
     expect(screen.getByLabelText(/^Contraseña/)).toHaveValue(DB.password);
   });
 
-  it("«Configurar otro tablero con la misma conexión» repite database/check y vuelve al paso 2 sin lista ni selección", async () => {
+  it("«Configurar otro tablero» bloquea la revisión anterior hasta recibir el catálogo vigente", async () => {
+    let completarRevision!: (reply: Reply) => void;
+    const revision = new Promise<Reply>((resolve) => { completarRevision = resolve; });
+    const original = examples.databaseCheckOk;
+    on("POST", R.databaseCheck, (_body, n) => n === 1 ? { body: original } : revision);
     renderPage();
     await irAPaso4();
     await confirmarAplicar();
@@ -625,7 +629,17 @@ describe("Tableros BI · después de aplicar (CA-24)", () => {
     fireEvent.click(boton("Configurar otro tablero con la misma conexión"));
     await waitFor(() => expect(callsTo(R.databaseCheck)).toHaveLength(2));
     expect(callsTo(R.databaseCheck)[1].body).toStrictEqual({ database: DB });
+    expect(await screen.findByRole("button", { name: "Probando..." })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Continuar|Atrás|Aplicar en la base/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Tipo de tablero/)).not.toBeInTheDocument();
+    expect(callsTo(R.apply)).toHaveLength(1);
+    completarRevision({ body: {
+      ...original,
+      fingerprint: "c".repeat(64),
+      types: original.types.map((tipo) => tipo.id === 1 ? { ...tipo, name: "BI Contable vigente" } : tipo),
+    } });
     await verTexto("Agregar o cambiar un tablero");
+    expect(within(selectTipo()).getByRole("option", { name: /BI Contable vigente/ })).toBeInTheDocument();
     expect(screen.queryByText(contiene("· Nuevo"))).toBeNull();
     expect(screen.queryByText(contiene("· Reemplaza el enlace actual"))).toBeNull();
     agregar(1, URL_CONTABLE);

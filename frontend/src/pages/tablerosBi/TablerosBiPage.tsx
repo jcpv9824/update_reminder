@@ -59,7 +59,7 @@ const PASOS: Array<{ numero: Paso; nombre: string }> = [
 const EMPTY_DATABASE: BiDatabase = { server: "", databaseName: "", username: "", password: "" };
 
 /** Tablero por escribir en la base. */
-type Pendiente = { typeId: number; name: string; jsonType: string; menuCode: string; url: string };
+type Pendiente = { typeId: number; name: string; jsonType: string; menuCode: string; url: string; fingerprint: string };
 type Mensaje = { tipo: "error" | "exito" | "info"; texto: string };
 
 const MSG = {
@@ -208,6 +208,11 @@ export default function TablerosBiPage() {
    * `destino` es el paso al que se va si la base no bloquea.
    */
   async function probarConexion(opciones: { reiniciar: boolean; destino?: Paso; conservarMensaje?: boolean }) {
+    // Una revisión en curso nunca habilita pasos con el catálogo de la anterior.
+    setCheck(null);
+    setPaso(1);
+    setConfirmando(false);
+    if (opciones.reiniciar) reiniciarTrabajo();
     const problema = validateDatabase(database);
     if (problema) {
       setMensajeConexion({ tipo: "error", texto: problema });
@@ -217,7 +222,6 @@ export default function TablerosBiPage() {
     setProbando(true);
     if (!opciones.conservarMensaje) setMensajeGeneral(null);
     setMensajeConexion(null);
-    if (opciones.reiniciar) reiniciarTrabajo();
     try {
       const respuesta = await tablerosBiApi.checkDatabase(databasePayload(database));
       setCheck(respuesta);
@@ -274,6 +278,7 @@ export default function TablerosBiPage() {
 
   function agregarTablero() {
     setMensajeLista(null);
+    if (!check?.fingerprint || check.blocking || probando) return;
     const tipo = tipos.find((t) => String(t.id) === tipoId);
     if (!tipo) { setMensajeTablero({ tipo: "error", texto: MSG.seleccioneTipo }); return; }
     if (!tipo.available) {
@@ -286,7 +291,7 @@ export default function TablerosBiPage() {
     }
     const url = revisarEnlace();
     if (!url) return;
-    setPendientes((actual) => [...actual, { typeId: tipo.id, name: tipo.name, jsonType: tipo.jsonType, menuCode: tipo.menuCode, url }]);
+    setPendientes((actual) => [...actual, { typeId: tipo.id, name: tipo.name, jsonType: tipo.jsonType, menuCode: tipo.menuCode, url, fingerprint: check.fingerprint }]);
     setMensajeTablero(yaEnLaBase(tipo.jsonType)
       ? { tipo: "info", texto: `La base ya tiene un tablero ${tipo.jsonType}: se le cambiará solo el enlace. Los demás tableros no se tocan.` }
       : null);
@@ -372,9 +377,11 @@ export default function TablerosBiPage() {
   const resumenPermisos = seleccion.size > 0
     ? `${seleccion.size} usuarios → ${[...BI_LIMITS.containerMenuCodes, codigosMenu.join(", ")].join(" › ")}`
     : MSG.sinUsuarios;
+  const seleccionVigente = Boolean(check?.fingerprint && pendientes.length > 0
+    && pendientes.every((p) => p.fingerprint === check.fingerprint));
 
   async function aplicar() {
-    if (!check || !canApply) return;
+    if (!check || !canApply || !seleccionVigente || check.blocking || probando || aplicando) return;
     setAplicando(true);
     setMensajeGeneral(null);
     try {
@@ -393,7 +400,6 @@ export default function TablerosBiPage() {
       const datos = (apiError.data ?? {}) as Partial<BiErrorBody>;
       const texto = messageOf(error);
       if (apiError.status === 409 && datos.stale) {
-        setCheck(null);
         setMensajeGeneral({ tipo: "error", texto: `${texto} Seleccione de nuevo los tableros y los usuarios antes de aplicar.` });
         await probarConexion({ reiniciar: true, destino: 2, conservarMensaje: true });
       } else if (apiError.status === 409 && Array.isArray(datos.invalidUserIds)) {
@@ -712,7 +718,7 @@ export default function TablerosBiPage() {
                     type="button"
                     className="primario"
                     onClick={() => setConfirmando(true)}
-                    disabled={!canApply || aplicando || probando || !check.fingerprint || check.blocking}
+                    disabled={!canApply || aplicando || probando || !seleccionVigente || check.blocking}
                     title={canApply ? undefined : MSG.sinPermiso}
                   >
                     <DatabaseZap size={16} aria-hidden="true" />Aplicar en la base
