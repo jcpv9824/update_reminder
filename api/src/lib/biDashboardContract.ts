@@ -127,6 +127,7 @@ export type DatabaseCheckResponse = {
   /** Tableros actuales leídos de la base, en su orden. Vacío si blocking por JSON. */
   dashboards: ExistingDashboard[];
   /** dashboardsFingerprint(raw) de biDashboardJson.ts (ESPEC §4). "" si blocking. */
+  /** Confirmación opaca de los tableros y tipos revisados; no es la huella interna de SQL. */
   fingerprint: string;
   types: WizardType[];
 };
@@ -248,7 +249,7 @@ export interface BiDashboardSession {
    * Si el COMMIT no responde: CommitOutcomeUnknownError (companyDatabase.ts), sin rollback.
    */
   apply(plan: BiApplyPlan): Promise<BiApplyOutcome>;
-  /** Lectura simple de PowerBiTableros (para verificar un COMMIT incierto con conexión nueva). */
+  /** Lectura simple de PowerBiTableros; su contenido no demuestra el resultado de un COMMIT. */
   readDashboardsRaw(): Promise<string | null>;
   close(): Promise<void>;
 }
@@ -267,8 +268,8 @@ export interface BiDashboardTypeStore {
   update(id: number, input: { name: string; jsonType: string; menuCode: string; active: boolean; rowVersion: string }, actorId: string): Promise<BiDashboardType>;
   /** ids debe contener exactamente todos los tipos (400 si no). */
   reorder(ids: number[], actorId: string): Promise<BiDashboardType[]>;
-  /** Marca first_used_at donde sea NULL. Idempotente. */
-  markUsed(ids: number[]): Promise<void>;
+  /** Confirma en una transacción que todos siguen activos en la versión observada y fija first_used_at. */
+  reserveForApply(expected: Pick<BiDashboardType, "id" | "rowVersion">[]): Promise<void>;
 }
 
 export type AuditWriter = (entry: {

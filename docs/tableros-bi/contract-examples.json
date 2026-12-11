@@ -99,7 +99,7 @@
     "invalidUserIds": [103]
   },
   "applyCommitUnknown": {
-    "error": "No fue posible confirmar si los tableros quedaron guardados (se perdió la conexión al confirmar). Pruebe la conexión de nuevo para revisar el estado antes de reintentar.",
+    "error": "No fue posible confirmar si se guardaron los tableros y se aplicaron los permisos (se perdió la conexión al confirmar). Revise los tableros y los permisos antes de reintentar.",
     "stage": "commit",
     "databaseChanged": "unknown"
   },

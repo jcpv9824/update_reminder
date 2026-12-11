@@ -67,7 +67,7 @@ function memoryStore(seed: BiDashboardType[] = examples.types.types) {
       ids.forEach((id, index) => { types.find((type) => type.id === id)!.sortOrder = index + 1; });
       return sorted();
     }),
-    markUsed: vi.fn(async () => undefined),
+    reserveForApply: vi.fn(async () => undefined),
   };
   return store;
 }

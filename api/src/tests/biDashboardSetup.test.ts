@@ -14,7 +14,7 @@ import {
 } from "../lib/biDashboardContract";
 import { CommitOutcomeUnknownError, CompanyDatabaseSchema } from "../lib/companyDatabase";
 import { dashboardsFingerprint } from "../lib/biDashboardJson";
-import { applyBiDashboards, checkBiDatabase, listBiUsers } from "../lib/biDashboardSetup";
+import { applyBiDashboards, biDashboardConfirmationToken, checkBiDatabase, listBiUsers } from "../lib/biDashboardSetup";
 
 /*
   Tableros BI — servicio (ESPEC §3.2, §6). CA-03, CA-04, CA-05, CA-09, CA-10, CA-11, CA-12, CA-14, CA-15.
@@ -33,7 +33,7 @@ const OLD_URL = examples.databaseCheckOk.dashboards[0].url as string;
 const RAW_ONE = JSON.stringify([{ id: 1, tipo: "Comercial", url: OLD_URL }]);
 
 const STALE = "La lista de tableros de la base cambió desde que la revisó. No se cambió nada: pruebe la conexión de nuevo.";
-const COMMIT_UNKNOWN = "No fue posible confirmar si los tableros quedaron guardados (se perdió la conexión al confirmar). Pruebe la conexión de nuevo para revisar el estado antes de reintentar.";
+const COMMIT_UNKNOWN = examples.applyCommitUnknown.error;
 
 // ------------------------------------------------------------------ store de tipos en memoria
 const SEED: BiDashboardType[] = [
@@ -41,20 +41,28 @@ const SEED: BiDashboardType[] = [
   { id: 2, name: "BI Comercial", jsonType: "Comercial", menuCode: "INF25", sortOrder: 2, active: true, used: false, rowVersion: "AAAAAAAAB9I=" },
   { id: 3, name: "BI Inventarios", jsonType: "Inventario", menuCode: "INF29", sortOrder: 3, active: true, used: false, rowVersion: "AAAAAAAAB9M=" },
 ];
+const confirmationToken = (raw: string | null) => biDashboardConfirmationToken(dashboardsFingerprint(raw), SEED);
 
-function memoryStore(overrides: Partial<Record<number, Partial<BiDashboardType>>> = {}, options: { failMarkUsed?: boolean } = {}) {
+function memoryStore(overrides: Partial<Record<number, Partial<BiDashboardType>>> = {}, options: { failReservation?: boolean } = {}) {
   const types = SEED.map((type) => ({ ...type, ...(overrides[type.id] ?? {}) }));
-  const store: BiDashboardTypeStore & { types: BiDashboardType[] } = {
+  const store = {
     types,
     list: vi.fn(async () => [...types].sort((a, b) => a.sortOrder - b.sortOrder).map((type) => ({ ...type }))),
     create: vi.fn(async () => { throw new Error("no se espera crear tipos en el asistente"); }),
     update: vi.fn(async () => { throw new Error("no se espera editar tipos en el asistente"); }),
     reorder: vi.fn(async () => { throw new Error("no se espera reordenar tipos en el asistente"); }),
-    markUsed: vi.fn(async (ids: number[]) => {
-      if (options.failMarkUsed) throw new Error("store caído");
-      for (const type of types) if (ids.includes(type.id)) type.used = true;
+    reserveForApply: vi.fn(async (expected: Pick<BiDashboardType, "id" | "rowVersion">[]) => {
+      if (options.failReservation) throw new Error("store caído");
+      const unavailable = expected.filter(({ id, rowVersion }) =>
+        !types.some((type) => type.id === id && type.active && type.rowVersion === rowVersion));
+      if (unavailable.length) {
+        throw new BiDashboardError("Algún tipo de tablero ya no está disponible.", 409, {
+          stage: "validation", unavailableTypeIds: unavailable.map(({ id }) => id),
+        });
+      }
+      for (const type of types) if (expected.some(({ id }) => id === type.id)) type.used = true;
     }),
-  };
+  } satisfies BiDashboardTypeStore & { types: BiDashboardType[] };
   return store;
 }
 
@@ -130,7 +138,7 @@ function applyInput(overrides: Record<string, unknown> = {}, raw: string | null 
     database: { server: SQL_SERVER, databaseName: "DEMO-DB", username: "lector_qa", password: SQL_PASSWORD },
     dashboards: [{ typeId: 1, url: URL_A }, { typeId: 2, url: URL_B }],
     userIds: [101, 103],
-    confirmationToken: dashboardsFingerprint(raw),
+    confirmationToken: confirmationToken(raw),
     ...overrides,
   });
 }
@@ -145,11 +153,23 @@ const allClosed = (sessions: Array<{ closed: boolean }>) => sessions.every((sess
 
 // ================================================================== checkBiDatabase
 describe("checkBiDatabase", () => {
+  it("la huella opaca es estable y cambia al cambiar el JSON o el catálogo, incluso manteniendo el mismo ID", () => {
+    const rawHash = dashboardsFingerprint(RAW_ONE);
+    const token = confirmationToken(RAW_ONE);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(token).not.toBe(rawHash);
+    expect(token).toBe(biDashboardConfirmationToken(rawHash, [...SEED].reverse()));
+    expect(token).not.toBe(confirmationToken("[]"));
+    for (const change of [{ rowVersion: "AAAAAAAAB9M=" }, { menuCode: "INF99" }, { jsonType: "Otro" }, { active: false }]) {
+      expect(token).not.toBe(biDashboardConfirmationToken(rawHash, [{ ...SEED[0], ...change }, ...SEED.slice(1)]));
+    }
+  });
+
   it("CA-05 base correcta con un código de tipo faltante: forma exacta del ejemplo databaseCheckOk", async () => {
     const db = fakeDatabase({ missingCodes: ["INF29"] });
     const typeStore = memoryStore();
     const result = await checkBiDatabase(database, { openDatabase: db.openDatabase, typeStore });
-    expect(result).toEqual({ ...examples.databaseCheckOk, fingerprint: dashboardsFingerprint(RAW_ONE) });
+    expect(result).toEqual({ ...examples.databaseCheckOk, fingerprint: confirmationToken(RAW_ONE) });
     expect(result.blocking).toBe(false);
     expect(db.sessions[0].inspect).toHaveBeenCalledWith(["INF", "INF2", "INF21", "INF25", "INF29"]);
   });
@@ -207,7 +227,7 @@ describe("checkBiDatabase", () => {
     const result = await checkBiDatabase(database, { openDatabase: db.openDatabase, typeStore: memoryStore() });
     expect(result.blocking).toBe(false);
     expect(result.dashboards).toEqual([]);
-    expect(result.fingerprint).toBe(dashboardsFingerprint(null));
+    expect(result.fingerprint).toBe(confirmationToken(null));
     expect(result.checks.find((check) => check.key === "dashboards_json")).toEqual({ key: "dashboards_json", status: "ok", message: "Lista de tableros actual: 0 tablero(s)." });
   });
 
@@ -218,7 +238,7 @@ describe("checkBiDatabase", () => {
       { id: 4, tipo: "Contable", url: "https://app.powerbi.com/view?r=a" },
       { id: 2, tipo: "Otro", url: "https://app.powerbi.com/view?r=b" },
     ]);
-    expect(result.fingerprint).toBe(dashboardsFingerprint(raw));
+    expect(result.fingerprint).toBe(confirmationToken(raw));
   });
 
   // CA-04: cada error de §3.2 con su mensaje exacto, blocking:true, fingerprint:"" y dashboards [].
@@ -305,7 +325,7 @@ describe("checkBiDatabase", () => {
     expect(typeChecks.map((check) => check.status)).toEqual(["warn", "warn", "warn"]);
     expect(typeChecks[0].message).toBe("No existe la opción de menú INF21 (BI Contable): ese tipo no se podrá escoger en esta base.");
     expect(result.blocking).toBe(false);
-    expect(result.fingerprint).toBe(dashboardsFingerprint(RAW_ONE));
+    expect(result.fingerprint).toBe(confirmationToken(RAW_ONE));
     expect(result.types.every((type) => type.available === false)).toBe(true);
   });
 });
@@ -420,32 +440,64 @@ describe("applyBiDashboards", () => {
     const db = fakeDatabase();
     const typeStore = memoryStore();
     await applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore });
-    expect(typeStore.markUsed).toHaveBeenCalledTimes(1);
-    expect([...(typeStore.markUsed as ReturnType<typeof vi.fn>).mock.calls[0][0]].sort()).toEqual([1, 2]);
+    expect(typeStore.reserveForApply).toHaveBeenCalledExactlyOnceWith(
+      SEED.slice(0, 2).map(({ id, rowVersion }) => ({ id, rowVersion })),
+    );
+    expect(typeStore.reserveForApply.mock.invocationCallOrder[0]).toBeLessThan(db.sessions[0].apply.mock.invocationCallOrder[0]);
   });
 
-  it("éxito: si markUsed falla la respuesta no cambia", async () => {
+  it("si la reserva durable falla → 503 sin escribir en la compañía", async () => {
     const db = fakeDatabase();
-    const result = await applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore: memoryStore({}, { failMarkUsed: true }) });
-    const { auditRecorded: _ignored, ...withoutAudit } = examples.applyOk;
-    expect(result).toEqual(withoutAudit);
+    const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore: memoryStore({}, { failReservation: true }) }));
+    expect(error).toMatchObject({ status: 503, details: { stage: "database", databaseChanged: false } });
+    expect(error.message).not.toContain("store caído");
+    expect(db.sessions[0].apply).not.toHaveBeenCalled();
+    expect(allClosed(db.sessions)).toBe(true);
+  });
+
+  it("rechaza una versión que cambió tras leer el catálogo, sin reservar las demás ni escribir en la compañía", async () => {
+    const db = fakeDatabase();
+    const typeStore = memoryStore();
+    vi.mocked(typeStore.list).mockImplementationOnce(async () => {
+      const snapshot = typeStore.types.map((type) => ({ ...type }));
+      typeStore.types[1].rowVersion = "AAAAAAAAB9M=";
+      return snapshot;
+    });
+    const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore }));
+    expect(error).toMatchObject({ status: 409, details: { stage: "validation", databaseChanged: false, unavailableTypeIds: [2] } });
+    expect(typeStore.types.every(({ used }) => !used)).toBe(true);
+    expect(db.sessions[0].apply).not.toHaveBeenCalled();
+  });
+
+  it("rechaza aplicar si el código de menú cambió después de que el usuario revisó la conexión", async () => {
+    const db = fakeDatabase();
+    const typeStore = memoryStore();
+    const checked = await checkBiDatabase(database, { openDatabase: db.openDatabase, typeStore });
+    typeStore.types[0].menuCode = "INF99";
+    typeStore.types[0].rowVersion = "AAAAAAAAB9M=";
+    const error = await rejection(applyBiDashboards(applyInput({ confirmationToken: checked.fingerprint }), {
+      openDatabase: db.openDatabase, typeStore,
+    }));
+    expect(error).toMatchObject({ status: 409, details: { stage: "confirmation", stale: true, databaseChanged: false } });
+    expect(typeStore.reserveForApply).not.toHaveBeenCalled();
+    expect(db.plans).toEqual([]);
   });
 
   // ---------------------------------------------------------------- CA-10
   it("CA-10 huella distinta → 409 stale, stage confirmation, databaseChanged:false; nada escrito ni marcado", async () => {
     const db = fakeDatabase();
     const typeStore = memoryStore();
-    const error = await rejection(applyBiDashboards(applyInput({ confirmationToken: dashboardsFingerprint("[]") }), { openDatabase: db.openDatabase, typeStore }));
+    const error = await rejection(applyBiDashboards(applyInput({ confirmationToken: confirmationToken("[]") }), { openDatabase: db.openDatabase, typeStore }));
     expect(error.status).toBe(409);
     expect(error.message).toBe(STALE);
     expect(error.details).toMatchObject({ stale: true, stage: "confirmation", databaseChanged: false });
     expect(db.state.raw).toBe(RAW_ONE);
-    expect(typeStore.markUsed).not.toHaveBeenCalled();
+    expect(typeStore.reserveForApply).not.toHaveBeenCalled();
     expect(allClosed(db.sessions)).toBe(true);
   });
 
   // ---------------------------------------------------------------- CA-11
-  it("CA-11 error de la sesión durante apply → databaseChanged:false, sin detalles técnicos, tipos no marcados", async () => {
+  it("CA-11 error durante apply → databaseChanged:false, sin detalles técnicos, con tipos protegidos", async () => {
     const db = fakeDatabase({ applyError: Object.assign(new Error(`deadlock on ${SQL_SERVER} pwd=${SQL_PASSWORD}`), { number: 1205 }) });
     const typeStore = memoryStore();
     const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore }));
@@ -453,7 +505,7 @@ describe("applyBiDashboards", () => {
     expect(error.message).not.toContain(SQL_PASSWORD);
     expect(error.message).not.toContain("sql-qa.ejemplo.com");
     expect(error.message).not.toContain("deadlock");
-    expect(typeStore.markUsed).not.toHaveBeenCalled();
+    expect(typeStore.types.map(({ used }) => used)).toEqual([true, true, false]);
     expect(allClosed(db.sessions)).toBe(true);
   });
 
@@ -464,17 +516,20 @@ describe("applyBiDashboards", () => {
     expect(error.status).toBe(409);
     expect(error.message).toBe("Falta la opción de menú INF25 en esa base. No se cambió nada.");
     expect(error.details).toMatchObject({ databaseChanged: false, stage: "database" });
-    expect(typeStore.markUsed).not.toHaveBeenCalled();
+    expect(typeStore.reserveForApply).toHaveBeenCalledTimes(1);
   });
 
   // ---------------------------------------------------------------- CA-12
-  it("CA-12 COMMIT incierto y la relectura con conexión nueva es igual → éxito", async () => {
+  it("CA-12 COMMIT incierto aunque coincida el JSON → 502 sin atribuir el cambio ni inventar conteos", async () => {
     const db = fakeDatabase({ commitUnknown: "applied" });
-    const result = await applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore: memoryStore() });
-    expect(db.openDatabase).toHaveBeenCalledTimes(2);
-    expect(db.sessions[1].readDashboardsRaw).toHaveBeenCalled();
-    expect(db.sessions[1].apply).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ databaseName: "DEMO-DB", databaseChanged: true, dashboards: examples.applyOk.dashboards });
+    const typeStore = memoryStore();
+    const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore }));
+    expect(error).toMatchObject({ status: 502, details: { stage: "commit", databaseChanged: "unknown" } });
+    expect(error.details).not.toHaveProperty("permissionsInserted");
+    expect(error.details).not.toHaveProperty("usersAffected");
+    expect(db.state.raw).toBe(db.plans[0].newJson);
+    expect(db.openDatabase).toHaveBeenCalledTimes(1);
+    expect(typeStore.types.map(({ used }) => used)).toEqual([true, true, false]);
     expect(allClosed(db.sessions)).toBe(true);
   });
 
@@ -487,35 +542,38 @@ describe("applyBiDashboards", () => {
     expect(error.status).toBe(502);
     expect(error.message).toBe(COMMIT_UNKNOWN);
     expect(error.details).toMatchObject({ stage: "commit", databaseChanged: "unknown" });
-    expect(typeStore.markUsed).not.toHaveBeenCalled();
+    expect(typeStore.types.map(({ used }) => used)).toEqual([true, false, false]);
     expect(allClosed(db.sessions)).toBe(true);
   });
 
-  it("CA-12 COMMIT incierto y la relectura es distinta → 502 databaseChanged:\"unknown\"", async () => {
+  it("CA-12 COMMIT incierto aunque el JSON no cambió → 502 databaseChanged:\"unknown\"", async () => {
     const db = fakeDatabase({ commitUnknown: "not-applied" });
     const typeStore = memoryStore();
     const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore }));
     expect(error.status).toBe(502);
     expect(error.message).toBe(COMMIT_UNKNOWN);
     expect(error.details).toMatchObject({ stage: "commit", databaseChanged: "unknown" });
-    expect(db.sessions[1].apply).not.toHaveBeenCalled();
-    expect(typeStore.markUsed).not.toHaveBeenCalled();
+    expect(db.openDatabase).toHaveBeenCalledTimes(1);
+    expect(db.state.raw).toBe(RAW_ONE);
+    expect(typeStore.types.map(({ used }) => used)).toEqual([true, true, false]);
     expect(allClosed(db.sessions)).toBe(true);
   });
 
-  it("CA-12 COMMIT incierto y no se puede volver a abrir → 502 databaseChanged:\"unknown\"", async () => {
+  it("CA-12 COMMIT incierto → 502 sin intentar volver a abrir", async () => {
     const db = fakeDatabase({ commitUnknown: "applied", failOpens: { 1: Object.assign(new Error("ESOCKET"), { code: "ESOCKET" }) } });
     const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore: memoryStore() }));
     expect(error.status).toBe(502);
     expect(error.message).toBe(COMMIT_UNKNOWN);
     expect(error.details).toMatchObject({ stage: "commit", databaseChanged: "unknown" });
+    expect(db.openDatabase).toHaveBeenCalledTimes(1);
   });
 
-  it("CA-12 COMMIT incierto y la relectura falla → 502 databaseChanged:\"unknown\"", async () => {
+  it("CA-12 COMMIT incierto → 502 sin consultar un indicador no concluyente", async () => {
     const db = fakeDatabase({ commitUnknown: "applied", failRead: true });
     const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore: memoryStore() }));
     expect(error.status).toBe(502);
     expect(error.details).toMatchObject({ stage: "commit", databaseChanged: "unknown" });
+    expect(db.sessions[0].readDashboardsRaw).not.toHaveBeenCalled();
     expect(allClosed(db.sessions)).toBe(true);
   });
 
@@ -526,7 +584,7 @@ describe("applyBiDashboards", () => {
     const error = await rejection(applyBiDashboards(applyInput(), { openDatabase: db.openDatabase, typeStore }));
     expect(error.status).toBe(409);
     expect({ error: error.message, ...error.details }).toEqual(examples.applyInvalidUsers);
-    expect(typeStore.markUsed).not.toHaveBeenCalled();
+    expect(typeStore.reserveForApply).toHaveBeenCalledTimes(1);
   });
 
   it("CA-14 tipo inexistente → 409 unavailableTypeIds sin abrir la base", async () => {

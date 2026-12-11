@@ -53,3 +53,21 @@ los artefactos de API y frontend deben preservar el resto del despliegue activo.
    esa política. Si es indispensable volver al paquete anterior, revisar esa
    diferencia antes de volver a crear checklists con la interfaz anterior.
    Ninguna prueba de liberación llama a `/apply` sobre bases de compañías.
+
+### Comprobaciones para escrituras de BI
+
+- Las pruebas usan destinos sintéticos. Deben demostrar que una versión de
+  tipo desactualizada o un fallo del catálogo no produce escrituras en la
+  compañía, y que una confirmación SQL incierta no inventa conteos de permisos.
+- Volver a probar la conexión si la pantalla de BI quedó abierta antes del
+  despliegue: la huella ahora vincula la inspección con el catálogo revisado.
+  Antes de escribir, el Portal reserva los tipos seleccionados. Tras la
+  reserva no se libera el texto del tipo ante un fallo o resultado incierto
+  en la compañía; así se conserva la compatibilidad con un tablero que pudo
+  quedar escrito. Si SQL no confirma el resultado, revisar el estado antes
+  de volver a aplicar.
+- El maestro de tipos es administrado por usuarios autorizados. Según la
+  decisión B2 de la especificación de BI, esa persona elige los códigos
+  `INF…`; el asistente muestra los códigos antes de aplicar. La existencia
+  del código en `Menu_Web` no certifica por sí sola que la opción pertenezca
+  a BI. Confirme los códigos nuevos contra el menú oficial antes de usarlos.

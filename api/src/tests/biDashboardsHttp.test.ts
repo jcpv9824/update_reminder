@@ -14,6 +14,7 @@ import {
 } from "../lib/biDashboardContract";
 import { CommitOutcomeUnknownError } from "../lib/companyDatabase";
 import { dashboardsFingerprint } from "../lib/biDashboardJson";
+import { biDashboardConfirmationToken } from "../lib/biDashboardSetup";
 import { createBiDashboardHandlers } from "../functions/biDashboards";
 
 /*
@@ -39,6 +40,7 @@ const SEED: BiDashboardType[] = [
   { id: 2, name: "BI Comercial", jsonType: "Comercial", menuCode: "INF25", sortOrder: 2, active: true, used: false, rowVersion: "AAAAAAAAB9I=" },
   { id: 3, name: "BI Inventarios", jsonType: "Inventario", menuCode: "INF29", sortOrder: 3, active: true, used: false, rowVersion: "AAAAAAAAB9M=" },
 ];
+const confirmationToken = biDashboardConfirmationToken(dashboardsFingerprint(RAW_ONE), SEED);
 
 function memoryStore(overrides: Partial<Record<number, Partial<BiDashboardType>>> = {}): BiDashboardTypeStore {
   const types = SEED.map((type) => ({ ...type, ...(overrides[type.id] ?? {}) }));
@@ -47,11 +49,11 @@ function memoryStore(overrides: Partial<Record<number, Partial<BiDashboardType>>
     create: vi.fn(async () => { throw new Error("no esperado"); }),
     update: vi.fn(async () => { throw new Error("no esperado"); }),
     reorder: vi.fn(async () => { throw new Error("no esperado"); }),
-    markUsed: vi.fn(async () => undefined),
+    reserveForApply: vi.fn(async () => undefined),
   };
 }
 
-type DbOptions = { missingCodes?: string[]; raw?: string | null; inspection?: Partial<BiInspection>; applyError?: unknown; invalidUserIds?: number[]; commitUnknown?: "not-applied" };
+type DbOptions = { missingCodes?: string[]; raw?: string | null; inspection?: Partial<BiInspection>; applyError?: unknown; invalidUserIds?: number[]; commitUnknown?: "applied" | "not-applied" };
 
 function fakeDatabase(options: DbOptions = {}) {
   const state = { raw: options.raw === undefined ? RAW_ONE : options.raw };
@@ -69,8 +71,9 @@ function fakeDatabase(options: DbOptions = {}) {
         if (options.applyError) throw options.applyError;
         if (dashboardsFingerprint(state.raw) !== plan.expectedFingerprint) throw new BiDashboardError(examples.applyStale.error, 409, { stale: true });
         if (options.invalidUserIds) throw new BiDashboardError(examples.applyInvalidUsers.error, 409, { invalidUserIds: options.invalidUserIds });
-        if (options.commitUnknown) throw new CommitOutcomeUnknownError();
+        if (options.commitUnknown === "not-applied") throw new CommitOutcomeUnknownError();
         state.raw = plan.newJson;
+        if (options.commitUnknown === "applied") throw new CommitOutcomeUnknownError();
         return { permissionsInserted: 7, targets: 2 };
       }),
       readDashboardsRaw: vi.fn(async () => state.raw),
@@ -119,7 +122,7 @@ function expectSafeHeaders(response: HttpResponseInit) {
 }
 
 function applyBody(overrides: Record<string, unknown> = {}) {
-  return { ...examples.applyRequest, database: DATABASE, confirmationToken: dashboardsFingerprint(RAW_ONE), ...overrides };
+  return { ...examples.applyRequest, database: DATABASE, confirmationToken, ...overrides };
 }
 
 type HandlerName = "databaseCheck" | "users" | "linkCheck" | "apply" | "wizardTypes";
@@ -136,7 +139,7 @@ function expectNothingTouched(context: ReturnType<typeof setup>) {
   expect(context.verifyLink).not.toHaveBeenCalled();
   expect(context.audit).not.toHaveBeenCalled();
   expect(context.typeStore.list).not.toHaveBeenCalled();
-  expect(context.typeStore.markUsed).not.toHaveBeenCalled();
+  expect(context.typeStore.reserveForApply).not.toHaveBeenCalled();
 }
 
 // ================================================================== autorización
@@ -188,7 +191,7 @@ describe("CA-28 respuestas con la forma de contract-examples.json", () => {
     const context = setup({ db: { missingCodes: ["INF29"] } });
     const response = await context.handlers.databaseCheck(req("implementation/bi-dashboards/database/check", { database: DATABASE }));
     expect(response.status).toBe(200);
-    expect(response.jsonBody).toEqual({ ...examples.databaseCheckOk, fingerprint: dashboardsFingerprint(RAW_ONE) });
+    expect(response.jsonBody).toEqual({ ...examples.databaseCheckOk, fingerprint: confirmationToken });
     expect(context.db.sessions[0].apply).not.toHaveBeenCalled();
     expect(context.db.sessions[0].close).toHaveBeenCalled();
     expectSafeHeaders(response);
@@ -271,7 +274,7 @@ describe("CA-13 auditoría del aplicar", () => {
     expect(response.jsonBody).toMatchObject({ stage: "audit", databaseChanged: false });
     expect(typeof (response.jsonBody as { error: unknown }).error).toBe("string");
     expect(context.db.openDatabase).not.toHaveBeenCalled();
-    expect(context.typeStore.markUsed).not.toHaveBeenCalled();
+    expect(context.typeStore.reserveForApply).not.toHaveBeenCalled();
     expectSafeHeaders(response);
   });
 
@@ -286,6 +289,7 @@ describe("CA-13 auditoría del aplicar", () => {
     ["stale", { raw: "[]" }, 409, examples.applyStale],
     ["invalidUserIds", { invalidUserIds: [103] }, 409, examples.applyInvalidUsers],
     ["commit incierto", { commitUnknown: "not-applied" as const }, 502, examples.applyCommitUnknown],
+    ["commit incierto con JSON aplicado", { commitUnknown: "applied" as const }, 502, examples.applyCommitUnknown],
   ] as const)("fallo %s → cuerpo BiErrorBody del ejemplo y auditoría bi_dashboards_apply_failed", async (_name, db, status, body) => {
     const context = setup({ db: db as DbOptions });
     const response = await context.handlers.apply(req("implementation/bi-dashboards/apply", applyBody()));
@@ -294,7 +298,7 @@ describe("CA-13 auditoría del aplicar", () => {
     expectSafeHeaders(response);
     expect(context.entries.map((entry) => entry.action)).toEqual(["bi_dashboards_apply_requested", "bi_dashboards_apply_failed"]);
     expect(context.entries[1].metadata).toMatchObject({ stage: (body as { stage: string }).stage });
-    expect(context.typeStore.markUsed).not.toHaveBeenCalled();
+    expect(context.typeStore.reserveForApply).toHaveBeenCalledTimes(status === 409 && _name === "stale" ? 0 : 1);
   });
 
   it("ninguna llamada de auditoría ni respuesta contiene contraseña, servidor, usuario SQL ni URL", async () => {

@@ -4,7 +4,7 @@ import { getSqlPool } from "./sql";
 import { runSqlTransaction } from "./sqlTransaction";
 
 /*
-  implementation.bi_dashboard_types (migración 088). Solo SQL fijo y
+  implementation.bi_dashboard_types. Solo SQL fijo y
   parametrizado. Unicidad (json_type CI_AI, menu_code), rowversion y «tipo
   usado» se comprueban dentro de la transacción con UPDLOCK, HOLDLOCK; los
   índices únicos de la tabla siguen siendo la última palabra.
@@ -16,6 +16,7 @@ export const TYPE_STORE_MESSAGES = {
   stale: "Otra persona cambió este tipo. Recargue la página.",
   notFound: "No se encontró el tipo.",
   order: "La lista de tipos cambió. Recargue la página.",
+  unavailable: "Algún tipo de tablero ya no está disponible. Recargue la página y revise los tableros.",
 } as const;
 
 type Db = sql.ConnectionPool | sql.Transaction;
@@ -152,13 +153,30 @@ WHERE t.sort_order<>CONVERT(int,j.[key])+1;`, {
       });
     },
 
-    async markUsed(ids) {
-      if (ids.length === 0) return;
-      await query(await deps.getDb(), `
+    async reserveForApply(expected) {
+      if (expected.length === 0) return;
+      const ids = { type: sql.NVarChar(sql.MAX), value: idsJson(expected.map(({ id }) => id)) };
+      const versions = {
+        type: sql.NVarChar(sql.MAX),
+        value: JSON.stringify(expected.map(({ id, rowVersion }) => ({
+          id, versionHex: Buffer.from(rowVersion, "base64").toString("hex"),
+        }))),
+      };
+      await inTransaction(async (db) => {
+        // Same lock as update/reorder: validate the entire snapshot before freezing any selected type.
+        const matched = await query<{ id: number }>(db, `
+SELECT t.id FROM implementation.bi_dashboard_types t WITH (UPDLOCK,HOLDLOCK)
+JOIN OPENJSON(@versions) WITH (id int,versionHex varchar(16)) j ON j.id=t.id
+WHERE t.active=1 AND t.row_version=CONVERT(binary(8),j.versionHex,2);`, { versions });
+        const currentIds = new Set(matched.map(({ id }) => id));
+        const unavailableTypeIds = expected.filter(({ id }) => !currentIds.has(id)).map(({ id }) => id);
+        if (unavailableTypeIds.length > 0) {
+          throw new BiDashboardError(TYPE_STORE_MESSAGES.unavailable, 409, { stage: "validation", unavailableTypeIds });
+        }
+        await query(db, `
 UPDATE t SET first_used_at=SYSUTCDATETIME()
 FROM implementation.bi_dashboard_types t
-WHERE t.first_used_at IS NULL AND t.id IN (SELECT CONVERT(int,j.[value]) FROM OPENJSON(@ids) j);`, {
-        ids: { type: sql.NVarChar(sql.MAX), value: idsJson(ids) },
+WHERE t.first_used_at IS NULL AND t.id IN (SELECT CONVERT(int,j.[value]) FROM OPENJSON(@ids) j);`, { ids });
       });
     },
   };

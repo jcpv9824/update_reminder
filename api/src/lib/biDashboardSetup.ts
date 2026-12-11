@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BI_LIMITS,
   BiDashboardError,
@@ -34,7 +35,7 @@ const CONTAINER_CODES: readonly string[] = BI_LIMITS.containerMenuCodes;
 
 const MESSAGES = {
   stale: "La lista de tableros de la base cambió desde que la revisó. No se cambió nada: pruebe la conexión de nuevo.",
-  commitUnknown: "No fue posible confirmar si los tableros quedaron guardados (se perdió la conexión al confirmar). Pruebe la conexión de nuevo para revisar el estado antes de reintentar.",
+  commitUnknown: "No fue posible confirmar si se guardaron los tableros y se aplicaron los permisos (se perdió la conexión al confirmar). Revise los tableros y los permisos antes de reintentar.",
   repeatedType: "Agregó dos tableros del mismo tipo. Deje un solo tablero por tipo.",
   unavailableTypes: "Algún tipo de tablero ya no está disponible. Recargue la página y revise los tableros.",
   unavailableInDatabase: "Algún tipo de tablero no tiene su opción de menú en esa base. No se cambió nada.",
@@ -44,6 +45,13 @@ const sameCode = (a: string, b: string) => a.trim().toUpperCase() === b.trim().t
 
 function activeTypes(types: BiDashboardType[]): BiDashboardType[] {
   return types.filter((type) => type.active).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+}
+
+/** El valor opaco del asistente confirma tanto el JSON observado como el catálogo revisado. */
+export function biDashboardConfirmationToken(rawFingerprint: string, types: readonly BiDashboardType[]): string {
+  const snapshot = types.filter(({ active }) => active).sort((a, b) => a.id - b.id)
+    .map(({ id, rowVersion, menuCode, jsonType }) => [id, rowVersion, menuCode, jsonType]);
+  return createHash("sha256").update(JSON.stringify(["portal-sag-web:bi-confirmation:v1", rawFingerprint, snapshot])).digest("hex");
 }
 
 /** Error con la garantía explícita de que la base de la compañía no cambió. */
@@ -164,7 +172,7 @@ export async function checkBiDatabase(database: CompanyDatabase, deps: BiDashboa
     checks: evaluation.checks,
     blocking: evaluation.blocking,
     dashboards: evaluation.items.map((item) => ({ id: item.id, tipo: item.tipo, url: item.url })),
-    fingerprint: evaluation.blocking ? "" : dashboardsFingerprint(inspection.rawJson),
+    fingerprint: evaluation.blocking ? "" : biDashboardConfirmationToken(dashboardsFingerprint(inspection.rawJson), types),
     types: evaluation.types,
   };
 }
@@ -207,19 +215,6 @@ export function validateApplyInput(input: ApplyInput): ValidatedApply {
   return { dashboards, userIds: [...new Set(input.userIds)] };
 }
 
-/** Tras un COMMIT incierto: relee con una conexión nueva. Solo "applied" si es exactamente lo enviado. */
-async function verifyCommit(database: CompanyDatabase, deps: BiDashboardSetupDeps, expected: string): Promise<boolean> {
-  let verifier: BiDashboardSession | null = null;
-  try {
-    verifier = await deps.openDatabase(database);
-    return (await verifier.readDashboardsRaw()) === expected;
-  } catch {
-    return false;
-  } finally {
-    await verifier?.close().catch(() => undefined);
-  }
-}
-
 export async function applyBiDashboards(input: ApplyInput, deps: BiDashboardSetupDeps): Promise<Omit<ApplyResponse, "auditRecorded">> {
   const { database } = input;
   const validated = validateApplyInput(input);
@@ -248,14 +243,15 @@ export async function applyBiDashboards(input: ApplyInput, deps: BiDashboardSetu
       const first = evaluation.checks.find((check) => check.status === "error")!;
       throw new BiDashboardError(first.message, 409, { stage: "database", databaseChanged: false });
     }
+    const expectedFingerprint = dashboardsFingerprint(inspection.rawJson);
+    if (biDashboardConfirmationToken(expectedFingerprint, types) !== input.confirmationToken) {
+      throw new BiDashboardError(MESSAGES.stale, 409, { stale: true, stage: "confirmation", databaseChanged: false });
+    }
     const missingInDatabase = selected
       .filter(({ type }) => !inspection.existingMenuCodes.some((code) => sameCode(code, type.menuCode)))
       .map(({ type }) => type.id);
     if (missingInDatabase.length > 0) {
       throw new BiDashboardError(MESSAGES.unavailableInDatabase, 409, { stage: "database", databaseChanged: false, unavailableTypeIds: missingInDatabase });
-    }
-    if (dashboardsFingerprint(inspection.rawJson) !== input.confirmationToken) {
-      throw new BiDashboardError(MESSAGES.stale, 409, { stale: true, stage: "confirmation", databaseChanged: false });
     }
 
     merged = mergeDashboards(
@@ -270,22 +266,25 @@ export async function applyBiDashboards(input: ApplyInput, deps: BiDashboardSetu
     }
 
     try {
-      outcome = await session.apply({ expectedFingerprint: input.confirmationToken, newJson, userIds: validated.userIds, menuCodes });
+      // Portal SQL must commit the freeze before the customer transaction starts.
+      // Keep the conservative freeze even if the other database later fails or cannot confirm COMMIT.
+      await deps.typeStore.reserveForApply(selected.map(({ type: { id, rowVersion } }) => ({ id, rowVersion })));
+    } catch (error) {
+      if (error instanceof BiDashboardError) throw unchanged(error);
+      throw new BiDashboardError("No fue posible proteger los tipos de tablero. No se cambió la base de la compañía. Intente de nuevo.", 503,
+        { stage: "database", databaseChanged: false });
+    }
+    try {
+      outcome = await session.apply({ expectedFingerprint, newJson, userIds: validated.userIds, menuCodes });
     } catch (error) {
       if (!(error instanceof CommitOutcomeUnknownError)) throw unchanged(error);
-      // Se pierde la conexión al confirmar: no se supone nada; se revisa con una conexión nueva.
-      await session.close().catch(() => undefined);
-      // §16.4 (B3): si lo nuevo es igual a lo leído al inicio, la relectura no prueba nada.
-      if (newJson === inspection.rawJson || !(await verifyCommit(database, deps, newJson))) {
-        throw new BiDashboardError(MESSAGES.commitUnknown, 502, { stage: "commit", databaseChanged: "unknown" });
-      }
-      outcome = { permissionsInserted: 0, targets: 0 };
+      // A matching JSON cannot attribute either the write or any permission insert to this attempt.
+      throw new BiDashboardError(MESSAGES.commitUnknown, 502, { stage: "commit", databaseChanged: "unknown" });
     }
   } finally {
     await session.close().catch(() => undefined);
   }
 
-  await deps.typeStore.markUsed(selected.map(({ type }) => type.id)).catch(() => undefined);
   return {
     databaseName: database.databaseName,
     databaseChanged: true,
