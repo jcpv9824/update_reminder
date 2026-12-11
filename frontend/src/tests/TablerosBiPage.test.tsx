@@ -639,14 +639,48 @@ describe("Tableros BI · después de aplicar (CA-24)", () => {
 
 // ================================================================= CA-25 errores de apply
 describe("Tableros BI · errores al aplicar (CA-25)", () => {
-  it("409 stale: muestra el mensaje y vuelve a probar la conexión", async () => {
-    on("POST", R.apply, { status: 409, body: examples.applyStale });
+  it("409 stale: descarta la selección y exige revisar el código de menú vigente antes de volver a aplicar", async () => {
+    const original = examples.databaseCheckOk;
+    const refreshed = {
+      ...original,
+      fingerprint: "b".repeat(64),
+      types: original.types.map((tipo) => tipo.id === 1 ? { ...tipo, menuCode: "INF30" } : tipo),
+    };
+    on("POST", R.databaseCheck, (_body, n) => ({ body: n === 1 ? original : refreshed }));
+    on("POST", R.apply, (_body, n) => n === 1
+      ? { status: 409, body: examples.applyStale }
+      : { body: examples.applyOk });
     renderPage();
     await irAPaso4();
+    await verTexto("INF21, INF25");
     await confirmarAplicar();
     await verTexto(examples.applyStale.error);
-    await waitFor(() => expect(callsTo(R.databaseCheck)).toHaveLength(2));
+    await verTexto("Seleccione de nuevo los tableros y los usuarios");
+    await verTexto("Todavía no ha agregado tableros.");
+    expect(callsTo(R.databaseCheck)).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Aplicar en la base" })).not.toBeInTheDocument();
+    fireEvent.click(boton("Continuar"));
+    await verTexto(MSG.agregueUno);
     expect(callsTo(R.apply)).toHaveLength(1);
+
+    agregar(1, URL_CONTABLE);
+    fireEvent.click(boton("Continuar"));
+    await screen.findByRole("row", { name: /Ana María Gómez/ });
+    expect(casilla(/Ana María Gómez/)).not.toBeChecked();
+    expect(casilla(/Gerencia/)).not.toBeChecked();
+    fireEvent.click(casilla(/Ana María Gómez/));
+    fireEvent.click(boton("Continuar"));
+    await verTexto("Revise antes de aplicar");
+    await verTexto("INF30");
+    noHayTexto("INF21");
+    expect(callsTo(R.apply)).toHaveLength(1);
+    await confirmarAplicar();
+    await waitFor(() => expect(callsTo(R.apply)).toHaveLength(2));
+    expect(callsTo(R.apply)[1].body).toMatchObject({
+      confirmationToken: refreshed.fingerprint,
+      dashboards: [{ typeId: 1, url: URL_CONTABLE }],
+      userIds: [101],
+    });
   });
 
   it("409 invalidUserIds: desmarca esos usuarios, recarga la lista y muestra el mensaje", async () => {

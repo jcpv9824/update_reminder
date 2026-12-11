@@ -217,11 +217,11 @@ export default function TablerosBiPage() {
     setProbando(true);
     if (!opciones.conservarMensaje) setMensajeGeneral(null);
     setMensajeConexion(null);
+    if (opciones.reiniciar) reiniciarTrabajo();
     try {
       const respuesta = await tablerosBiApi.checkDatabase(databasePayload(database));
       setCheck(respuesta);
       setCheckId((id) => id + 1);
-      if (opciones.reiniciar) reiniciarTrabajo();
       if (respuesta.blocking) setPaso(1);
       else if (opciones.destino) setPaso(opciones.destino);
     } catch (error) {
@@ -393,8 +393,9 @@ export default function TablerosBiPage() {
       const datos = (apiError.data ?? {}) as Partial<BiErrorBody>;
       const texto = messageOf(error);
       if (apiError.status === 409 && datos.stale) {
-        setMensajeGeneral({ tipo: "error", texto });
-        await probarConexion({ reiniciar: false, destino: 4, conservarMensaje: true });
+        setCheck(null);
+        setMensajeGeneral({ tipo: "error", texto: `${texto} Seleccione de nuevo los tableros y los usuarios antes de aplicar.` });
+        await probarConexion({ reiniciar: true, destino: 2, conservarMensaje: true });
       } else if (apiError.status === 409 && Array.isArray(datos.invalidUserIds)) {
         const invalidos = new Set(datos.invalidUserIds);
         setSeleccion((actual) => new Set([...actual].filter((id) => !invalidos.has(id))));

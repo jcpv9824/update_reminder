@@ -193,7 +193,7 @@ describe("CA-28 coherencia interna de los ejemplos con la ESPEC", () => {
     expect(examples.applyStale.error).toBe("La lista de tableros de la base cambió desde que la revisó. No se cambió nada: pruebe la conexión de nuevo.");
     expect(examples.applyInvalidUsers.error).toBe(`${examples.applyInvalidUsers.invalidUserIds.length} usuario(s) ya no están activos o no tienen correo. Vuelva a cargar la lista.`);
     expect(examples.applyCommitUnknown).toMatchObject({ stage: "commit", databaseChanged: "unknown" });
-    expect(examples.applyCommitUnknown.error).toBe("No fue posible confirmar si los tableros quedaron guardados (se perdió la conexión al confirmar). Pruebe la conexión de nuevo para revisar el estado antes de reintentar.");
+    expect(examples.applyCommitUnknown.error).toBe("No fue posible confirmar si se guardaron los tableros y se aplicaron los permisos (se perdió la conexión al confirmar). Revise los tableros y los permisos antes de reintentar.");
     expect(examples.linkCheckValid).toMatchObject({ formatOk: true, reachable: true, message: "Enlace válido." });
     expect(examples.linkCheckBadFormat).toMatchObject({
       formatOk: false, reachable: "unknown",
