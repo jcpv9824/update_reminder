@@ -40,6 +40,7 @@ describe("controlled ERP owner publisher RPC", () => {
     expect(await publisher.reserveAttempt()).toBe(revision.attemptOrdinal);
     await expect(publisher.publish(revision)).resolves.toBe("published");
     await expect(publisher.recordFailure(revision)).resolves.toBeUndefined();
+    expect(fake.request.mock.calls).toEqual([[], [{ requestTimeout: 75_000 }], []]);
     const common = { environment: "qa", sourceId: operator.sourceId, jobId: operator.jobId, workerId: operator.workerId,
       leaseToken: operator.leaseToken, attempt: 1, bindingVersion: Buffer.from(operator.bindingRevision, "hex"),
       profileVersion: Buffer.from(operator.profileRevision, "hex"), matchKeyVersion: 1,
@@ -84,4 +85,19 @@ describe("controlled ERP owner publisher RPC", () => {
     await expect(publisher.recordFailure(revision)).resolves.toBeUndefined();
     expect(fake.execute).toHaveBeenCalledTimes(5);
   });
+});
+
+it("subtracts source read time from the publish budget and refuses an expired window", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  try {
+    const fake = fakePool();
+    fake.execute.mockResolvedValue(result({ result: "published" }));
+    const publisher = createSqlCatalogErpOwnerPublisher(fake.pool, operator);
+    clock.mockReturnValue(71_000);
+    await publisher.publish(revision);
+    expect(fake.request).toHaveBeenCalledWith({ requestTimeout: 30_000 });
+    clock.mockReturnValue(101_000);
+    await expect(publisher.publish(revision)).rejects.toThrow("catalog_erp_owner_publication_failed");
+    expect(fake.request).toHaveBeenCalledTimes(1);
+  } finally { clock.mockRestore(); }
 });

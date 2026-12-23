@@ -37,6 +37,9 @@ export function createSqlCatalogErpOwnerPublisher(pool: Pick<sql.ConnectionPool,
       !Number.isInteger(operator.matchKeyVersion) || operator.matchKeyVersion < 1 || operator.matchKeyVersion > 32767 ||
       !Buffer.isBuffer(operator.vaultSecretVersion) || operator.vaultSecretVersion.length !== 16 ||
       !Buffer.isBuffer(operator.keyVerifier) || operator.keyVerifier.length !== 32) return invalid();
+  // A claim lasts 120 s. Account for time already spent reading the ERP.
+  // The stored procedure independently checks the lease before committing.
+  const publishDeadline = performance.now() + 100_000;
   const pins = { ...operator, vaultSecretVersion: Buffer.from(operator.vaultSecretVersion), keyVerifier: Buffer.from(operator.keyVerifier) };
   const binding = Buffer.from(pins.bindingRevision, "hex"), profile = Buffer.from(pins.profileRevision, "hex");
 
@@ -53,7 +56,13 @@ export function createSqlCatalogErpOwnerPublisher(pool: Pick<sql.ConnectionPool,
   async function rpc(operation: keyof typeof CATALOG_ERP_OWNER_PROCEDURES,
     bind: (request: sql.Request) => sql.Request, column: "attemptOrdinal" | "result"): Promise<unknown> {
     try {
-      const request = pool.request().input("environment", sql.VarChar(32), pins.environment)
+      const remaining = Math.floor(publishDeadline - performance.now());
+      if (operation === "publish" && remaining < 1000) return failed();
+      // mssql 12.7 supports request overrides. @types/mssql still declares request().
+      const connection = pool as { request(options?: { requestTimeout: number }): sql.Request };
+      const command = operation === "publish"
+        ? connection.request({ requestTimeout: Math.min(75_000, remaining) }) : pool.request();
+      const request = command.input("environment", sql.VarChar(32), pins.environment)
         .input("sourceId", sql.UniqueIdentifier, pins.sourceId).input("jobId", sql.UniqueIdentifier, pins.jobId)
         .input("workerId", sql.UniqueIdentifier, pins.workerId).input("leaseToken", sql.UniqueIdentifier, pins.leaseToken)
         .input("attempt", sql.Int, pins.attempt).input("bindingVersion", sql.VarBinary(32), Buffer.from(binding))
@@ -64,7 +73,12 @@ export function createSqlCatalogErpOwnerPublisher(pool: Pick<sql.ConnectionPool,
       if (!Array.isArray(result.recordsets) || result.recordsets.length !== 1 ||
           !Array.isArray(result.recordsets[0]) || result.recordsets[0].length !== 1) return failed();
       return exactColumn(result.recordsets[0][0], column);
-    } catch { return failed(); }
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      console.warn("catalog.erp.rpc", operation,
+        code === "ETIMEOUT" ? "timeout" : code === "EREQUEST" ? "sql_error" : "unavailable");
+      return failed();
+    }
   }
   return {
     async reserveAttempt() {
