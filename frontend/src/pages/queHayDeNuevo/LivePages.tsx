@@ -211,7 +211,7 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
       <label className="qhdn-filtro-busqueda">Buscar por ruta o texto<input type="search" value={q} maxLength={100} placeholder="Ruta o texto" onChange={e => change(setQ, e.target.value)} /></label>
     </div>
     <div className="qhdn-pestanas qhdn-pestanas-desarrollador" role="tablist" aria-label="Entradas por publicación">
-      {developerTabs.map(([value,label], index) => <button key={value} type="button" role="tab" id={`${tabsId}-${value}`} aria-selected={tab === value} aria-controls={`${tabsId}-panel`} tabIndex={tab === value ? 0 : -1} onClick={() => useTab(value)} onKeyDown={event => {
+      {developerTabs.map(([value,label], index) => <button key={value} type="button" role="tab" aria-label={entries.data?.tabCounts?.[value] !== undefined && !entries.error ? `${label} ${entries.data.tabCounts[value]}` : label} id={`${tabsId}-${value}`} aria-selected={tab === value} aria-controls={`${tabsId}-panel`} tabIndex={tab === value ? 0 : -1} onClick={() => useTab(value)} onKeyDown={event => {
         const next = event.key === "Home" ? 0 : event.key === "End" ? developerTabs.length - 1 : event.key === "ArrowRight" ? (index + 1) % developerTabs.length : event.key === "ArrowLeft" ? (index + developerTabs.length - 1) % developerTabs.length : null;
         if (next !== null) { event.preventDefault(); const target = developerTabs[next][0]; useTab(target); document.getElementById(`${tabsId}-${target}`)?.focus(); }
       }}>{label}{entries.data?.tabCounts?.[value] !== undefined && !entries.error && <span className="qhdn-conteo">{entries.data.tabCounts[value]}</span>}</button>)}
