@@ -1,0 +1,39 @@
+{
+  "target": "qa",
+  "run": "",
+  "mode": "consulta",
+  "webSha": "",
+  "apiSha": "",
+  "webDigest": "",
+  "apiDigest": "",
+  "sqlManifestDigest": "",
+  "profileDigest": "",
+  "observedAt": "",
+  "timers": {
+    "generateDailyUpdateTasks": null,
+    "sendScheduledReminders": null,
+    "sendOverdueAlerts": null,
+    "sendAdministrativeReminders": null,
+    "sendBlockedReminders": null,
+    "processEmailOutbox": null,
+    "processCatalogRefresh": null,
+    "checklistEvidenceSweep": null
+  },
+  "checks": {
+    "destinoWebApiQA": null,
+    "sqlAisladoTLS150": null,
+    "saludYProteccion": null,
+    "perfilEfectivo": null,
+    "publicacionAutorizada": null,
+    "catalogoYUsuarios": null,
+    "denegadoYRevocacion": null,
+    "checklistDirectoYFicha": null,
+    "relacionYLicencia": null,
+    "objetoPrivadoYLectura": null,
+    "correoCapturadoSinSalida": null,
+    "sinEfectosYReconciliado": null,
+    "recuperacionPreparada": null
+  },
+  "pickerMs": [],
+  "directoryMs": []
+}

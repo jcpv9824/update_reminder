@@ -55,6 +55,7 @@ describe("saved-source publication", () => {
     const { actorId: _, ...job } = claim;
     const owner = { ...automation, PORTAL_CATALOG_ERP_PUBLISHER_MODE: "portal-owner" };
     expect(await publishClaimedCatalogSource(job, io, owner)).toBe("published");
+    expect(mock.refresh.mock.calls.at(-1)?.[0]).toMatchObject({ backgroundErp: true });
     expect(io.erpOwnerPublisher).toHaveBeenCalledExactlyOnceWith({ ...job, kind: "worker",
       ...buildCatalogMatchKeyEvidence("qa", 2, config.PORTAL_CATALOG_MATCH_KEY_SECRET_VERSION, Buffer.from(key, "hex")) });
     expect(sink.reserveAttempt.mock.invocationCallOrder[0]).toBeLessThan(io.loadTransport.mock.invocationCallOrder[0]);

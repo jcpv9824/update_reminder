@@ -35,7 +35,7 @@ describe("bounded schedule license proof adapter", () => {
     const result = await readCatalogScheduleLicenseProof(scope(), io);
     expect(result).toEqual(new Map([[id(1), ["module-a"]]]));
     expect(io.readEvidence).toHaveBeenCalledExactlyOnceWith({ customerId: customer, environment: "qa",
-      matchKeyVersion: 7, allowedSourceIds: new Set([source]) });
+      matchKeyVersion: 7, allowedSourceIds: new Set([source]) }, "operational");
     expect(JSON.stringify(io.readEvidence.mock.calls)).not.toContain("local-client");
     expect(result.get(id(1))).not.toBe(data.licenseModules);
   });

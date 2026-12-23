@@ -129,7 +129,7 @@ export async function readCatalogScheduleLicenseProof(
       if (!group.entries.some(({ link, sourceId }) => verifiedSource(link, scope.checkedAt.valueOf()) === sourceId)) continue;
       try {
         const evidence = await io.readEvidence({ customerId: group.customerId, environment: scope.portalEnvironment,
-          matchKeyVersion: scope.matchKeyVersion, allowedSourceIds: new Set([group.sourceId]) });
+          matchKeyVersion: scope.matchKeyVersion, allowedSourceIds: new Set([group.sourceId]) }, "operational");
         group.evidence = verifiedEvidence(evidence) ? evidence : null;
       } catch {
         // Do not log provider messages, customer identity or evidence payloads.

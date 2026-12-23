@@ -459,3 +459,31 @@ La cuenta del origen no ve tablas ni vistas con nombre de licencias o
 módulos en la inspección de metadatos. Esto no demuestra que el diccionario
 no exista: el dueño del catálogo debe facilitar una fuente autorizada o
 confirmar la correspondencia antes de activar los filtros.
+
+## Política de consulta en Kind Rock QA
+
+La consulta del directorio e inventario observado y los selectores ERP del
+portal conservan la última publicación exitosa sin caducidad temporal solo
+si el ambiente lógico es QA y la conexión apunta a `PortalSAGWeb-TEST`. No
+se cambian fechas de publicación ni revisiones selladas. Se mantiene la
+fecha real de observación. Continúan aplicando el estado de la fuente, el
+último intento, el vínculo, la configuración activa y el alcance del usuario.
+Un intento fallido o el cambio de perfil no se considera verificado.
+Producción, ejecución de tareas, autorizaciones operativas y sus pruebas de
+vigencia conservan los controles de vencimiento existentes.
+
+## Continuidad de la consulta en producción
+
+El 23 de diciembre de 2026, la última observación ERP al diagnosticar el incidente fue a las 12:45 de Bogotá. Su vigencia terminó a las 13:15. Se registraron seis trabajos fallidos de cinco intentos mientras SAG Admin seguía publicando. La reserva seguía funcionando. Los eventos de cola no identifican por sí solos si el problema está en la red, la validación del esquema, una página o la publicación.
+
+La consulta visual V2 de Clientes, Dominios, Bases de Datos y Licenciamiento admite el último ERP sellado hasta 24 horas **desde la observación**, si el entorno es producción, la base es PortalSAGWeb y siguen coincidiendo cabezal exitoso, intento, perfil, vínculo, clave, estado de la conexión y acceso del usuario. El límite de 24 horas es una propuesta de continuidad que debe revisarse antes de publicar. Se indica cobertura parcial y en Clientes se muestra la fecha de la fuente y estado desactualizado. No se reconstruye un cliente por nombre. Un SAG Admin vencido, cambio de identidad, revocación o revisión incompatible sigue bloqueando la relación. No se modifica la vigencia de programación, tareas, credenciales, Novedades ni Checklists en producción.
+
+El lector de fondo del ERP recibe 70 segundos y el proceso de lectura un límite exterior de 80 frente a 120 de la reserva. Las páginas, la validación del esquema y los consumidores interactivos conservan límites propios. Confirmar que la lectura y la publicación caben en la reserva bajo carga antes de aprobar la entrega. Una lista incompleta y vacía puede reconsultarse a los 45 y 90 segundos sucesivos sin iniciar importaciones. No se reintenta automáticamente una denegación.
+
+### Comprobar cada actualización
+
+1. Verificar destino, versión web, API y migraciones. El flujo GitHub compila una vez con el perfil de lectura explícito, comprueba su destino y entrega ese artefacto. Cada vista previa apunta a QA. Este flujo no instala Azure Functions. Confirmar las políticas de origen y autenticación de cada vista previa antes de usarla.
+2. Confirmar en cada API las opciones de lectura de clientes, inventario observado y directorio V2, versión de clave, fuentes activas, acceso y publicación reciente de ERP y SAG Admin. Validar por separado los ocho temporizadores contra la política del entorno. El protocolo de QA aislada de scripts/qa-catalogo no representa el perfil actual de QA compartida con actualización automática.
+3. Revisar los metadatos del cabezal, trabajos e intentos con permisos de lectura. Alertar al responsable tras dos reintentos consecutivos o al alcanzar 20 minutos sin publicación correcta. Mostrar cobertura parcial no resuelve el fallo. Correlacionar tiempos de conexión, esquema, páginas, sellado y confirmación SQL sin contenidos ni identificadores de clientes.
+4. En un entorno desechable probar las cuatro vistas con un usuario autorizado y otro restringido. Simular ERP vigente, vencimiento de 31 minutos con SAG vigente, recuperación sin recargar sesión, límite de 24 horas, fuente revocada, cambio de vínculo, falla del último intento y falta de SAG. Exigir ausencia de datos ajenos y de efectos secundarios. Verificar que los selectores operativos rechacen una revisión vencida.
+5. Antes de cualquier despliegue, acordar la versión anterior recuperable de ambos componentes, contrastar resultados con el volumen autorizado y resolver el método de publicación de la API. No activar tareas o correos como parte de esta comprobación.

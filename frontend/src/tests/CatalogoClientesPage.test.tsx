@@ -43,6 +43,16 @@ function renderPage(load: CargarCatalogoClientes, loadDetail?: CargarDetalleClie
 const selectorFuentes = () => screen.getByRole("button", { name: /^Fuentes:/ });
 const verSinSAG = "Ver clientes sin filtrar por presencia en SAG Web";
 
+describe('Diagnóstico de la publicación ERP', () => {
+  it("distingue la falta de publicación de una lista vacía", async () => {
+    const source = { ...initial.sources[0], revisionState: "unavailable" as const, verifiedAt: null };
+    renderPage(async () => ({ ...initial, items: [], total: 0, partial: true, sources: [source], sag: { state: "verified", verifiedAt: colombia.verifiedAt } }));
+    expect(await screen.findByText(/Faltan datos del ERP/)).toBeInTheDocument();
+    expect(screen.getByText(/Sin publicación disponible/)).toBeInTheDocument();
+    expect(screen.getByText(/No hay resultados confirmados/)).toBeInTheDocument();
+  });
+});
+
 describe("catálogo de clientes multiempresa", () => {
   it.each([
     { permission: true, detail: cliente, showsLink: true },
@@ -166,7 +176,9 @@ describe("catálogo de clientes multiempresa", () => {
     renderPage(load);
 
     expect(await screen.findByText(/La información del catálogo está incompleta/)).toBeInTheDocument();
+    expect(screen.getByText(/Los cambios posteriores pueden faltar/)).toBeInTheDocument();
     expect(screen.getByText(/No hay resultados confirmados/)).toBeInTheDocument();
+    expect(screen.getByText(/Sin publicación disponible/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Estado del cliente"), { target: { value: "all" } });
     fireEvent.change(screen.getByLabelText("Presencia en SAG Web"), { target: { value: "all" } });
     await screen.findByText(cliente.name);

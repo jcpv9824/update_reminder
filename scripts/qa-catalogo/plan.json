@@ -1,0 +1,13 @@
+{
+  "target": "qa",
+  "run": "",
+  "mode": "consulta",
+  "webSha": "",
+  "apiSha": "",
+  "webDigest": "",
+  "apiDigest": "",
+  "sqlManifestDigest": "",
+  "profileDigest": "",
+  "maxPickerMs": null,
+  "maxDirectoryMs": null
+}

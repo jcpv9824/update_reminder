@@ -1,10 +1,12 @@
+import { retainedQaCatalogPublicationSql } from "./catalogQaPublicationAgeSql";
+
 /**
  * Shared display-only graph. Parameters are @actorId, @environment,
  * @matchKeyVersion, @sourceIds (server ERP scope JSON), @selectedSourceIds
  * (nullable caller-narrowed ERP scope JSON). Never use this for operational
  * authorization, physical ownership, user linking, or task execution.
  */
-export const catalogReconciledIdentityHeadsSql = `
+const reconciledIdentityHeadsSql = (retainForQa: boolean, displayOnly = false) => `
 SET NOCOUNT ON;
 DECLARE @observedNow datetime2(3)=SYSUTCDATETIME(),@observedActor bigint,
   @observedIsSuper bit=0,@observedPartial bit=0,@observedSagReady bit=0;
@@ -55,11 +57,18 @@ JOIN settings.external_database_connections p ON p.external_database_connection_
   AND p.active=1 AND p.status='active' AND p.encrypt_connection=1 AND p.password_configured=1
   AND b.validated_profile_version=p.row_version
 JOIN settings.catalog_customer_revision_heads h ON h.catalog_source_key=b.catalog_source_key
-  AND h.attempt_status='succeeded' AND h.attempted_at<=@observedNow
+  AND (h.attempt_status='succeeded'${displayOnly ? ` OR (b.source_role='erp-customers' AND h.attempt_status='failed'
+    AND ((@environment='production' AND DB_NAME()=N'PortalSAGWeb') OR ${retainedQaCatalogPublicationSql}))` : ""})
+  AND h.attempted_at<=@observedNow
 JOIN core.catalog_customer_source_revisions r ON r.revision_key=h.revision_key AND r.catalog_source_key=b.catalog_source_key
-  AND r.source_role=b.source_role AND r.attempt_ordinal=h.attempt_ordinal AND r.binding_version=b.row_version
+  AND r.source_role=b.source_role AND (r.attempt_ordinal=h.attempt_ordinal${displayOnly ? ` OR
+    (h.attempt_status='failed' AND r.attempt_ordinal<h.attempt_ordinal AND r.observed_at<=h.attempted_at)` : ""})
+  AND r.binding_version=b.row_version
   AND r.profile_version=p.row_version AND r.match_key_version=@matchKeyVersion
-  AND r.sealed_at<=@observedNow AND r.observed_at<=@observedNow AND r.verified_until>@observedNow
+  AND r.sealed_at<=@observedNow AND r.observed_at<=@observedNow
+  AND ${retainForQa ? `(r.verified_until>@observedNow OR ${retainedQaCatalogPublicationSql}
+    ${displayOnly ? `OR (@environment='production' AND DB_NAME()=N'PortalSAGWeb'
+      AND b.source_role='erp-customers' AND r.observed_at>=DATEADD(hour,-24,@observedNow))` : ""})` : "r.verified_until>@observedNow"}
 WHERE b.portal_environment COLLATE Latin1_General_100_BIN2=@environment COLLATE Latin1_General_100_BIN2
   AND DATALENGTH(b.portal_environment)=DATALENGTH(@environment)
   AND b.source_state='active' AND b.validated_at<=@observedNow
@@ -68,6 +77,12 @@ WHERE b.portal_environment COLLATE Latin1_General_100_BIN2=@environment COLLATE 
       AND DATALENGTH(b.contract_version)=12 AND r.has_sag_inventory_evidence=1 AND r.expected_sag_company_rows IS NOT NULL
       AND (SELECT COUNT_BIG(*) FROM core.catalog_sag_customer_directory_rows d WHERE d.revision_key=r.revision_key)=r.expected_rows));
 
+${displayOnly ? `IF EXISTS(
+  SELECT 1 FROM @observedSelected s JOIN @observedHeads h ON h.source_key=s.source_key
+  JOIN core.catalog_customer_source_revisions r ON r.revision_key=h.revision_key
+  JOIN settings.catalog_customer_revision_heads head ON head.catalog_source_key=h.source_key
+  WHERE head.attempt_status='failed' OR (@environment='production' AND r.verified_until<=@observedNow))
+  SET @observedPartial=1;` : ""}
 IF EXISTS(SELECT 1 FROM @observedSelected s WHERE NOT EXISTS(
    SELECT 1 FROM @observedHeads h WHERE h.source_key=s.source_key AND h.source_role='erp-customers'))
   SET @observedPartial=1;
@@ -79,8 +94,10 @@ IF (SELECT COUNT(*) FROM @observedHeads WHERE source_role='sag-admin')=1
   SET @observedSagReady=1;
 `;
 
-export const catalogReconciledIdentitySql = `
-${catalogReconciledIdentityHeadsSql}
+export const catalogReconciledIdentityHeadsSql = reconciledIdentityHeadsSql(false);
+export const catalogConsultationIdentityHeadsSql = reconciledIdentityHeadsSql(true);
+const reconciledIdentitySql = (heads: string, displayOnly = false) => `
+${heads}
 DECLARE @observedErp table(source_key bigint NOT NULL,source_record_id int NOT NULL,customer_key bigint NOT NULL,
   issuer char(2) COLLATE Latin1_General_100_BIN2 NULL,document_type varchar(32) COLLATE Latin1_General_100_BIN2 NULL,
   token binary(32) NULL,official_name nvarchar(512) NULL,active_code char(1) NULL,
@@ -170,7 +187,7 @@ BEGIN
 
   -- A connected row outside the selected/authorized ERP set is never
   -- reclassified as a SAG-only row. Incomplete ERP also cannot prove orphanhood.
-  IF @observedIsSuper=1 AND @selectedSourceIds IS NULL
+  IF @observedIsSuper=1 AND @selectedSourceIds IS NULL${displayOnly ? " AND @observedPartial=0" : ""}
     AND NOT EXISTS(SELECT 1 FROM @observedErpBindings b WHERE NOT EXISTS(
       SELECT 1 FROM @observedHeads h WHERE h.source_key=b.source_key AND h.source_role='erp-customers'))
   BEGIN
@@ -198,3 +215,8 @@ BEGIN
   END;
 END;
 `;
+
+export const catalogReconciledIdentitySql = reconciledIdentitySql(catalogReconciledIdentityHeadsSql);
+export const catalogConsultationIdentitySql = reconciledIdentitySql(catalogConsultationIdentityHeadsSql);
+// Only the four read-only screens may reuse a sealed ERP publication after expiry.
+export const catalogDisplayIdentitySql = reconciledIdentitySql(reconciledIdentityHeadsSql(true, true), true);

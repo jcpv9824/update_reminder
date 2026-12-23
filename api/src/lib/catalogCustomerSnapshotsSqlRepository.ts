@@ -1,3 +1,4 @@
+import { retainedQaCatalogPublicationSql } from "./catalogQaPublicationAgeSql";
 import sql from "mssql";
 import { catalogDocumentNumberToken } from "./catalogCustomerRefresh";
 import {
@@ -10,7 +11,7 @@ import {
 } from "./catalogCustomerDirectory";
 import type { CatalogEnvironment, CatalogSourceRole } from "./catalogSourceConfiguration";
 import { getSqlPool } from "./sql";
-import { catalogReconciledIdentityHeadsSql, catalogReconciledIdentitySql } from "./catalogReconciledIdentitySql";
+import { catalogDisplayIdentitySql, catalogConsultationIdentityHeadsSql, catalogConsultationIdentitySql } from "./catalogReconciledIdentitySql";
 import { runSqlTransaction } from "./sqlTransaction";
 
 const maxSources = 32;
@@ -58,6 +59,7 @@ export interface CatalogCustomerSnapshotsReadScope {
   actorId?: string;
   /** Trusted runtime policy; not a browser-selected option. */
   includeSagDirectory?: boolean;
+  displayOnly?: boolean;
   /** Trusted V2 Novedades GET only. Its eligibility never relies on SAG matches. */
   erpAutocomplete?: boolean;
   /** Checklist picker: authorized ERP publications only, without a SAG dependency. */
@@ -230,7 +232,8 @@ export function mapCatalogCustomerSnapshots(
     const erpDocuments = new Map<string, CatalogDocument[]>();
     const knownErpDocumentKeys = new Set<string>();
     for (const source of erp) {
-      if (source.state !== "verified") continue;
+      if (source.state !== "verified" && !(scope.displayOnly &&
+        source.state === "stale" && reconciled.partial)) continue;
       for (const row of source.customers) {
         if (row.document) {
           erpDocuments.set(row.customerId, [...(erpDocuments.get(row.customerId) ?? []), row.document]);
@@ -281,7 +284,7 @@ export function mapCatalogCustomerSnapshots(
 
 const readSnapshots = (v2: boolean, erpAutocomplete = false, erpOnly = false) => `
   SET NOCOUNT ON;
-  DECLARE @now datetime2(3)=SYSUTCDATETIME();
+  DECLARE @now datetime2(3)=${v2 ? "@observedNow" : "SYSUTCDATETIME()"};
   DECLARE @eligible TABLE (
     source_id char(36) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
     display_name nvarchar(150) NOT NULL,
@@ -298,9 +301,8 @@ const readSnapshots = (v2: boolean, erpAutocomplete = false, erpOnly = false) =>
     CASE WHEN b.source_role='erp-customers' THEN p.database_name ELSE b.display_name END,
     b.source_role,
     CASE WHEN ready.snapshot_key IS NULL THEN 'unavailable'
-         WHEN h.attempt_status='succeeded' AND h.attempted_at<=@now
-           ${erpOnly ? "AND r.attempt_ordinal=h.attempt_ordinal AND (r.verified_until>@now OR (@environment='qa' AND DB_NAME()=N'PortalSAGWeb-TEST'))" : "AND r.verified_until>@now"}
-           THEN 'verified' ELSE 'stale' END,
+         WHEN h.attempt_status='succeeded' AND h.attempted_at<=@now AND r.attempt_ordinal=h.attempt_ordinal
+           AND (r.verified_until>@now OR ${retainedQaCatalogPublicationSql}) THEN 'verified' ELSE 'stale' END,
     ready.snapshot_key,
     CASE WHEN ready.snapshot_key IS NOT NULL THEN r.observed_at END,
     CASE WHEN ready.snapshot_key IS NULL THEN 0 ELSE r.expected_rows END,
@@ -310,8 +312,7 @@ const readSnapshots = (v2: boolean, erpAutocomplete = false, erpOnly = false) =>
     ON p.external_database_connection_key=b.external_database_connection_key
   LEFT JOIN settings.catalog_customer_revision_heads AS h ON h.catalog_source_key=b.catalog_source_key
   LEFT JOIN core.catalog_customer_source_revisions AS r ON r.catalog_source_key=b.catalog_source_key AND r.revision_key=h.revision_key
-  CROSS APPLY (VALUES (CASE WHEN r.sealed_at IS NOT NULL AND r.sealed_at<=@now AND r.match_key_version=@matchKeyVersion
-    ${erpOnly ? "AND r.observed_at<=@now" : ""}
+  CROSS APPLY (VALUES (CASE WHEN r.sealed_at IS NOT NULL AND r.sealed_at<=@now AND r.observed_at<=@now AND r.match_key_version=@matchKeyVersion
     AND b.validated_profile_version=p.row_version AND r.profile_version=p.row_version AND r.binding_version=b.row_version
     AND p.active=1 AND p.status='active' AND p.encrypt_connection=1 AND p.password_configured=1
     ${v2 ? "AND EXISTS(SELECT 1 FROM @observedHeads captured WHERE captured.source_key=b.catalog_source_key AND captured.revision_key=r.revision_key)" : ""}
@@ -360,7 +361,7 @@ export const catalogChecklistErpAutocompleteSql = readSnapshots(false, true, tru
 // live authorization and verified-head guard without materializing the graph.
 // The immutable sealed counts still enforce the full reconciliation's bounds.
 export const catalogErpAutocompleteSql = `
-  ${catalogReconciledIdentityHeadsSql}
+  ${catalogConsultationIdentityHeadsSql}
   IF @observedActor IS NOT NULL AND @observedSagReady=1
     AND (@observedIsSuper=1 OR EXISTS(SELECT 1 FROM @observedSelected))
     AND EXISTS (SELECT 1 FROM @observedHeads GROUP BY source_role
@@ -401,7 +402,7 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
       if (erpAutocomplete) request.input("pickerFingerprint", sql.VarBinary(32), memo?.stamp ?? null);
       const result = await request.query(checklistAutocomplete ? catalogChecklistErpAutocompleteSql :
         erpAutocomplete ? catalogErpAutocompleteSql : v2 ? `
-        ${catalogReconciledIdentitySql}
+        ${scope.displayOnly && !transaction ? catalogDisplayIdentitySql : catalogConsultationIdentitySql}
         ${readSnapshots(true)}
         SELECT customer_id,customer_name AS display_name,source_record_id AS sag_record_id,sag_only FROM @observedIdentity;
         SELECT @observedSagReady AS sag_ready,@observedPartial AS partial;

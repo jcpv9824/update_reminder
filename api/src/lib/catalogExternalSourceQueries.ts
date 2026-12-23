@@ -63,6 +63,7 @@ export interface CatalogExternalSourceTransport {
 }
 
 export interface CatalogExternalReadOptions {
+  onPhase?: (phase: "schema" | "pages") => void;
   pageSize?: number;
   maxRows?: number;
   /** Overrides only the per-page budget, not the fixed schema probe budget. */
@@ -410,6 +411,7 @@ export async function readCatalogExternalSource(
     const pageTimeoutMs = positiveInt(options.statementTimeoutMs, defaultPageTimeoutMs, 15_000);
     const totalTimeoutMs = positiveInt(options.totalTimeoutMs, contract === "erp_v1" ? erpTotalTimeoutMs : 20_000, 120_000);
     const records = await bounded(signal => transport.withConsistentRead({ contract, timeoutMs: totalTimeoutMs, signal }, async session => {
+      options.onPhase?.("schema");
       if (session.consistency !== "verified") throw new Unavailable("consistency_unverified");
       const schema = await selectBoundedStatement(session, contract, "schema", {}, signal);
       if (!Array.isArray(schema) || schema.length !== 1) throw new Unavailable("schema_unverified");
@@ -419,6 +421,7 @@ export async function readCatalogExternalSource(
       if (proof.compatible !== true) throw new Unavailable("schema_unverified");
       if (proof.readOnly !== true) throw new Unavailable("write_access");
 
+      options.onPhase?.("pages");
       const pageRows: (CatalogErpSourceRecord | CatalogSagSourceRecord)[] = [];
       let afterId: number | null = null;
       while (!signal.aborted) {

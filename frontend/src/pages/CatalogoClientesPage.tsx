@@ -1,3 +1,4 @@
+import { catalogRecovery } from "../hooks/catalogRecovery";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -77,8 +78,8 @@ const fechaBogota = new Intl.DateTimeFormat("es-CO", {
 
 function UltimaVerificacion({ value }: { value: string | null }) {
   return value && Number.isFinite(Date.parse(value))
-    ? <time dateTime={value}>{fechaBogota.format(new Date(value))}</time>
-    : <span>Sin fecha verificada</span>;
+    ? <>Datos observados el <time dateTime={value}>{fechaBogota.format(new Date(value))}</time> (Bogotá)</>
+    : <span>Sin publicación disponible para esta consulta</span>;
 }
 
 function DetalleFuentes({ cliente, scopeKey, loadDetail, indicadores, panelId, canCreateChecklist }: {
@@ -107,7 +108,7 @@ function DetalleFuentes({ cliente, scopeKey, loadDetail, indicadores, panelId, c
           {fuentes.map(fuente => (
             <li key={fuente.sourceId}>
               <strong>{fuente.label}</strong>{" · "}<span>{ESTADO[fuente.state]}</span>
-              {" · "}{REVISION[fuente.revisionState]}{" · Última verificación: "}
+              {" · "}{REVISION[fuente.revisionState]}{" · "}
               <UltimaVerificacion value={fuente.verifiedAt} />
             </li>
           ))}
@@ -170,6 +171,8 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
     queryFn: ({ signal }) => actualizacion.read(signal, () => load(filtros, signal)),
     // The read endpoint interprets an omitted source filter as all, not none.
     enabled: !sinFuentes && !accesoDenegado,
+    refetchInterval: ({ state }) => catalogRecovery(state.status, state.dataUpdateCount,
+      !refreshService && state.data?.partial === true, state.data?.total),
     retry: false,
     gcTime: 0,
   });
@@ -327,11 +330,15 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
           {pagina.partial && (
             <div className="alerta alerta-info" role="status">
               <p>La información del catálogo está incompleta. Una fuente no verificada no significa que el cliente esté inactivo o fuera de SAG Web.</p>
-              <p>SAG Admin: {REVISION[pagina.sag.state]}. Última verificación:{" "}
+              {pagina.sources.some(f => f.revisionState === "stale" && (todas || filtros.sourceIds?.includes(f.sourceId))) &&
+                <p>Se muestra la última lectura disponible del ERP. Los cambios posteriores pueden faltar. Confirme la actualización antes de programar tareas.</p>}
+              {pagina.sources.some(f => f.revisionState === "unavailable" && (todas || filtros.sourceIds?.includes(f.sourceId))) &&
+                <p>Faltan datos del ERP. Si la lista sigue vacía, solicite revisar la conexión y la última publicación de la fuente indicada.</p>}
+              <p>SAG Admin: {REVISION[pagina.sag.state]}.{" "}
                 <UltimaVerificacion value={pagina.sag.verifiedAt} />.</p>
               {pagina.sources.filter(fuente => fuente.revisionState !== "verified"
                 && (todas || filtros.sourceIds?.includes(fuente.sourceId))).map(fuente => (
-                <p key={fuente.sourceId}>{fuente.label}: {REVISION[fuente.revisionState]}. Última verificación:{" "}
+                <p key={fuente.sourceId}>{fuente.label}: {REVISION[fuente.revisionState]}.{" "}
                   <UltimaVerificacion value={fuente.verifiedAt} />.</p>
               ))}
             </div>

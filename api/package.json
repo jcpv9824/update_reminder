@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "API de Azure Functions para el programador de actualizaciones del ERP",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.19.0"
   },
   "main": "dist/src/index.js",
   "files": [

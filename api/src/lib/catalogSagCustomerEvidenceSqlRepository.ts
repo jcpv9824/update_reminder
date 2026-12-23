@@ -4,6 +4,7 @@ import { normalizeCatalogSagInventoryEvidence, type CatalogSagInventoryEvidence 
 import { getSqlPool } from "./sql";
 import type { CertifiedCatalogLicenseModule } from "./catalogLicenseMembership";
 import { catalogSagPositiveLicenseRevisionSql, catalogSagV1LicenseRevisionSql } from "./catalogSagPositiveLicenseSql";
+import { retainedQaCatalogPublicationSql } from "./catalogQaPublicationAgeSql";
 
 type ReadScope = Readonly<{
   customerId: string;
@@ -24,7 +25,7 @@ const isUuid = (value: string) => value.length === 36 && uuid.test(value);
 const maxSources = 50;
 const maxItems = 128;
 
-const readEvidence = `
+export const readCatalogSagEvidenceSql = (purpose: "consultation" | "operational") => `
   SET NOCOUNT ON;
   DECLARE @now datetime2(3)=SYSUTCDATETIME();
   DECLARE @heads TABLE (
@@ -38,7 +39,8 @@ const readEvidence = `
   -- Capture accepted, authorized pointers before inspecting immutable rows.
   INSERT INTO @heads
   SELECT r.revision_key,b.source_role,
-    CASE WHEN h.attempt_status='succeeded' AND h.attempted_at<=@now AND r.verified_until>@now
+    CASE WHEN h.attempt_status='succeeded' AND h.attempted_at<=@now
+      AND ${purpose === "consultation" ? `(r.verified_until>@now OR ${retainedQaCatalogPublicationSql})` : "r.verified_until>@now"}
       AND r.attempt_ordinal=h.attempt_ordinal THEN 1 ELSE 0 END,
     r.has_sag_inventory_evidence,
     CASE WHEN b.source_role='sag-admin' AND ${catalogSagV1LicenseRevisionSql} THEN 1 ELSE 0 END,r.observed_at
@@ -194,7 +196,7 @@ function mapModules(rows: Array<Record<string, unknown>>): CertifiedCatalogLicen
 }
 
 /** Service-only; callers must provide an authorization-derived ERP source set. */
-export async function readSqlCatalogSagCustomerEvidence(scope: ReadScope): Promise<CatalogSagCustomerEvidence | null> {
+export async function readSqlCatalogSagCustomerEvidence(scope: ReadScope, purpose: "consultation" | "operational" = "consultation"): Promise<CatalogSagCustomerEvidence | null> {
   if (!isUuid(scope.customerId) || scope.allowedSourceIds.size === 0) return null;
   if (!["qa", "production"].includes(scope.environment) || !Number.isInteger(scope.matchKeyVersion) ||
       scope.matchKeyVersion < 1 || scope.matchKeyVersion > 32767 || scope.allowedSourceIds.size > maxSources ||
@@ -208,7 +210,7 @@ export async function readSqlCatalogSagCustomerEvidence(scope: ReadScope): Promi
       .input("matchKeyVersion", sql.SmallInt, scope.matchKeyVersion)
       .input("allowedSourceIds", sql.NVarChar(2048), JSON.stringify([...scope.allowedSourceIds].map(id => id.toLowerCase())))
       .input("itemLimit", sql.Int, maxItems)
-      .query(readEvidence);
+      .query(readCatalogSagEvidenceSql(purpose));
     if (!Array.isArray(recordsets) || recordsets.length !== 3 || !recordsets.every(Array.isArray)) fail();
     const [headers, rows, modules] = recordsets as unknown as Array<Array<Record<string, unknown>>>;
     if (headers.length === 0 && rows.length === 0 && modules.length === 0) return null;

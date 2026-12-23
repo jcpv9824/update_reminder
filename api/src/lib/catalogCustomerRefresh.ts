@@ -70,6 +70,7 @@ export async function refreshCatalogCustomerSource(args: {
   matchKey: Buffer;
   matchKeyVersion: number;
   sagPolicy?: CatalogSagIdentityPolicy;
+  backgroundErp?: boolean;
   signal?: AbortSignal;
   now?: () => Date;
 }): Promise<RefreshOutcome> {
@@ -108,7 +109,18 @@ export async function refreshCatalogCustomerSource(args: {
   if (signal?.aborted) return "cancelled";
 
   if (erpScope) {
-    const result = await readCatalogExternalSource(transport, "erp_v1", { signal });
+    const started = Date.now();
+    let phase = "connection";
+    let phaseStart = started;
+    const transition = (next: string) => {
+      const now = Date.now();
+      if (args.backgroundErp) console.info("catalog.erp.phase", phase, now - phaseStart, next);
+      phase = next;
+      phaseStart = now;
+    };
+    const result = await readCatalogExternalSource(transport, "erp_v1", { signal,
+      ...(args.backgroundErp && { totalTimeoutMs: 70_000, onPhase: transition }) });
+    transition(result.status === "complete" ? "publication" : result.reason);
     if (result.status !== "complete") return unavailable();
     const rows = result.records.map((row): CatalogRefreshRow => {
       const matchToken = token(row.documentNumber);
@@ -116,7 +128,14 @@ export async function refreshCatalogCustomerSource(args: {
         name: row.officialName, activeCode: row.activeCode };
     });
     if (signal?.aborted) return "cancelled";
-    return sink.publish({ ...stamp, role: binding.role, rows, completeScopes: [] });
+    try {
+      const outcome = await sink.publish({ ...stamp, role: binding.role, rows, completeScopes: [] });
+      transition(outcome);
+      return outcome;
+    } catch (error) {
+      transition("publication_failed");
+      throw error;
+    }
   }
   const result = await readCatalogExternalSource(transport, "sag_admin_v1", { signal });
   if (result.status !== "complete") return unavailable();

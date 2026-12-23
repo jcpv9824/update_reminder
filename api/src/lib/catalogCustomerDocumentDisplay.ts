@@ -80,7 +80,7 @@ export function createCatalogCustomerDocumentDisplay(deps: Io = io) {
     requestedSourceIds?: readonly string[], values: NodeJS.ProcessEnv = process.env): Promise<CatalogDirectoryInput> => {
     const result = { ...input, showDocuments: true };
     const selected = requestedSourceIds ? new Set(requestedSourceIds) : input.allowedSourceIds;
-    const erp = new Set(input.erp.filter(source => input.allowedSourceIds.has(source.sourceId) &&
+    const erp = new Set(input.erp.filter(source => source.state === "verified" && input.allowedSourceIds.has(source.sourceId) &&
       selected.has(source.sourceId) && source.customers.some(row => row.document?.number.startsWith("hmac:")))
       .map(source => source.sourceId));
     const sag = new Set(requestedSourceIds === undefined ? (input.sagOnlyCustomers ?? []).flatMap(row => {

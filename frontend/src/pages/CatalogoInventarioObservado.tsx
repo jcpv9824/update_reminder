@@ -1,3 +1,4 @@
+import { catalogRecovery } from "../hooks/catalogRecovery";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -46,6 +47,8 @@ function usePagina<T>(alcance: string, vista: Vista, pagina: number, parametros:
     queryKey: ["catalogo-inventario-observado-v2", alcance, url],
     queryFn: ({ signal }) => api.get<Pagina<T>>(url, { signal }),
     enabled: habilitada && fuentes?.length !== 0,
+    refetchInterval: ({ state }) => catalogRecovery(state.status, state.dataUpdateCount,
+      state.data?.state === "partial" || state.data?.state === "unavailable", state.data?.total),
     retry: false,
     gcTime: 0,
   });
@@ -82,7 +85,7 @@ function Resultados<T>({ consulta, onPagina, sinFuentes, children }: {
     <>
       {pagina.state === "partial" && (
         <p className="alerta alerta-info" role="status">
-          La información del catálogo está incompleta. Puede haber registros que aún no se pueden confirmar.
+          La información del catálogo está incompleta. Puede haber registros que aún no se pueden confirmar. Consulte en Clientes la fecha de la última lectura del ERP antes de usar esta información.
         </p>
       )}
       {children(pagina)}

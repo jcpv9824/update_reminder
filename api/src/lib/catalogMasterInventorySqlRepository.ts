@@ -3,6 +3,7 @@ import { runSqlTransaction } from "./sqlTransaction";
 import type { CatalogEnvironment } from "./catalogSourceConfiguration";
 import type { CatalogMasterInventoryQuery, CatalogMasterInventoryResult, CatalogMasterInventoryRow, CatalogMasterView } from "./catalogMasterInventoryHttp";
 import { catalogSagPositiveLicenseRevisionSql } from "./catalogSagPositiveLicenseSql";
+import { retainedQaCatalogPublicationSql } from "./catalogQaPublicationAgeSql";
 
 const observedSagRevisionSql = `(r.sealed_at IS NOT NULL AND r.has_sag_inventory_evidence=1
     AND b.contract_version COLLATE Latin1_General_100_BIN2='sag_admin_v2'
@@ -40,7 +41,8 @@ JOIN settings.catalog_customer_revision_heads h ON h.catalog_source_key=b.catalo
 JOIN core.catalog_customer_source_revisions r ON r.revision_key=h.revision_key AND r.catalog_source_key=b.catalog_source_key
   AND r.source_role=b.source_role AND r.attempt_ordinal=h.attempt_ordinal AND r.binding_version=b.row_version
   AND r.profile_version=p.row_version AND r.match_key_version=@matchKeyVersion
-  AND r.sealed_at<=@now AND r.observed_at<=@now AND r.verified_until>@now
+  AND r.sealed_at<=@now AND r.observed_at<=@now
+  AND ${observed ? `(r.verified_until>@now OR ${retainedQaCatalogPublicationSql})` : "r.verified_until>@now"}
 WHERE b.portal_environment=@environment AND b.source_state='active' AND b.validated_at<=@now
   AND ((b.source_role='erp-customers' AND b.contract_version='erp_v1'
     AND EXISTS(SELECT 1 FROM @allowed a WHERE a.source_key=b.catalog_source_key))

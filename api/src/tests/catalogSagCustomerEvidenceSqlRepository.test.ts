@@ -46,7 +46,7 @@ describe("SAG per-customer evidence read", () => {
     expect(statement).toContain("r.issuer IS NULL AND r.document_number_token=@token");
     expect(statement).toContain("r.match_key_version=@matchKeyVersion");
     expect(statement).toContain("r.profile_version=p.row_version AND r.binding_version=b.row_version");
-    expect(statement).toContain("h.attempt_status='succeeded' AND h.attempted_at<=@now AND r.verified_until>@now");
+    expect(statement).toMatch(/h\.attempt_status='succeeded' AND h\.attempted_at<=@now\s+AND \(r\.verified_until>@now OR \(@environment='qa' AND DB_NAME\(\)=N'PortalSAGWeb-TEST'\)\)/);
     expect(statement).toContain("FROM core.catalog_customer_revision_scopes AS s");
     expect(statement).toMatch(/'sag_admin_v2'\s+AND r.expected_sag_company_rows IS NOT NULL/);
     expect(statement).toContain("ELSE IF @itemCount>0 OR (@canProveAbsence=1 AND");

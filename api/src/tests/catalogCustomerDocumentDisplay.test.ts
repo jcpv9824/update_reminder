@@ -76,3 +76,13 @@ describe("authenticated customer document projection", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 });
+
+it("preserves saved customers without reopening a stale ERP for documents", async () => {
+  const read = vi.fn();
+  const enrich = createCatalogCustomerDocumentDisplay({ bindings: async () => [binding(erp,"erp-customers")],
+    secret: async () => key.toString("hex"), read, now: Date.now });
+  const data = fixture();
+  const input = await enrich({ ...data, partial: true, erp: [{ ...data.erp[0], state: "stale" }] }, "qa", 1, [erp], conf);
+  expect(read).not.toHaveBeenCalled();
+  expect(buildCatalogCustomerDirectory(input, selector).items.some(row => row.name === "Solo ERP")).toBe(true);
+});

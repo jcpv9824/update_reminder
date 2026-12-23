@@ -42,8 +42,7 @@ runtime permissions.
 - State transaction scope, lock/availability impact, idempotency, and recovery.
 - Add constraints for invariants and indexes for proven query/FK access paths.
 - Make scripts safe for their documented rerun behavior.
-- Do not rewrite applied migrations `002` through `025`; create migration `026`
-  next unless a newer migration has appeared by the time work begins.
+- Never rewrite applied migrations. Compare the manifest, applied checksums and reserved numbers before choosing a new migration.
 - Update the migration manifest only through reviewed repository tooling.
 - Validate in a disposable/QA database before production.
 - A database-owner login is capability, not authorization. Do not execute

@@ -16,23 +16,24 @@ integration, verification, or user communication.
 
 ## Orchestration model
 
-Use the smallest useful team. A one-file, low-risk change does not require the
-full pipeline. Cross-boundary, security-sensitive, data, and production work
-does.
+- Trabaja en el árbol acordado. Informa raíz, rama, commit, diferencias locales relevantes y alcance autorizado. Identifica qué revisión corresponde a web, API y SQL. Si falta evidencia de lo desplegado, deja ese dato como desconocido.
+- Antes de editar, explica el resultado que verá el usuario y la suposición con mayor probabilidad de invalidarlo. Da un contraejemplo y recomienda una prueba. Pregunta solo por decisiones que cambien el resultado, el riesgo o el alcance y que la evidencia no resuelva.
+- Para un cambio simple, resuelve y verifica tú mismo. Para una duda de producto o de datos usa sag-contraste antes de implementar. Para un cambio con riesgo de regresión usa sag-verificador después de integrar. Delega explícitamente solo la pregunta pendiente. Un autor por archivo. Evita que dos personas o agentes ejecuten suites completas a la vez.
+- Entrega al agente la revisión, lista de archivos, escenario, criterio de aceptación, límites de edición y formato de evidencia. Descarta conclusiones sobre otra revisión o módulo. El responsable principal decide, implementa e integra.
+- Acuerda antes de dividir el trabajo la ruta, permisos, origen autorizado, respuesta, errores y una prueba que atraviese las capas. Para un defecto reproduce el fallo y comprueba el arreglo con la misma prueba. Si no se reproduce, explica qué falta y conserva las hipótesis por separado.
+- Usa el flujo sag-contrato-catalogo cuando cambie el catálogo. Aplica las instrucciones de verificación existentes y sag-evidencia-qa para la entrega. Si una habilidad no aparece, revisa el archivo correspondiente de este árbol directamente e indica la limitación.
+- Distingue comprobación local, candidato, QA desplegado, QA listo para probar y autorización de producción. Adjunta evidencia por criterio y marca cada omisión. Un informe de pruebas no autoriza despliegues, cambios de permisos, datos, envío de correo o activación de temporizadores.
 
-| Work | Primary agents |
-|---|---|
-| UI/page/navigation | `frontend`, then `qa-release` |
-| API/business behavior | `api-domain`, then `qa-release` |
-| SQL schema, query, migration | `sql-data`, `api-domain`, then `qa-release` |
-| Permissions/auth/sensitive data | owning agent plus `security-adversary` |
-| Storage/Azure/release incident | `platform-storage`, `qa-release`, and the owning data/API agent |
-| Full-stack feature | `frontend`, `api-domain`, and `sql-data` in parallel after contracts are agreed |
+Los especialistas de UI, API, SQL, almacenamiento y seguridad conservan sus responsabilidades por riesgo. Para cambios de varias capas acuerda el contrato antes de delegar.
 
 Agent briefs live in `.codex/agents/`. The root agent should give every worker a
 concrete scope, relevant files, constraints, expected evidence, and whether it
 may edit. Do not send multiple agents to edit the same files unless the root
 agent explicitly coordinates ownership.
+
+## Catálogo y despliegue
+
+Para cambios en los cuatro módulos, revisar docs/CATALOGO_MULTIEMPRESA_INTEGRACION.md y el perfil de lectura en scripts/qa-catalogo. Dar prioridad al contrato actual de SQL Server sobre textos históricos de migración. No cambiar una consulta visual por un permiso operativo. No declarar listo QA por el resultado del verificador local sin comprobar evidencias reales. Las habilidades del repositorio se mantienen en .agents/skills.
 
 ## Delivery workflow
 

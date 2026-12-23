@@ -64,7 +64,7 @@ Use a concise imperative commit message. Record the commit SHA.
 
 The GitHub workflow:
 
-1. installs Node 20.19
+1. installs Node 22
 2. runs API SQL-only guard, audits, tests, and build
 3. runs frontend audits, tests, and build
 4. deploys Azure Static Web Apps only after the quality gate
@@ -88,12 +88,23 @@ and record the workflow/deployment identifier.
 
 ### API
 
-API deployment is blocked until the release owner resolves and reviews the
-current conflict between `func azure functionapp publish` guidance and the
-full-ZIP deployment procedure in the handoff history. Do not choose one by
-assumption. Once resolved, package/publish the complete built application,
-capture the prior package/version and App Settings, and do not assume a frontend
-push updated the API.
+Use Azure CLI full ZIP deployment for Portal SAG Functions. The owner delegated
+this choice on 2026-12-23. The installed production package and HANDOFF.md
+confirm this method. Do not switch to a remote build or func publish.
+
+1. Verify the target subscription, group, site and current package. Capture
+   the previous ZIP and SHA-256 outside Git. Compare protected settings in
+   memory without logging secrets. Stop on drift.
+2. Build from tested sources. Package host.json, package.json, package-lock.json,
+   dist and node_modules at ZIP root. Verify contents and dependency lock.
+   Never promote a QA-specific package to production.
+3. Use az functionapp deployment source config-zip with the explicit target,
+   local ZIP and remote build disabled. Verify active package SHA-256 and
+   deployment status before retrying. Avoid redundant restarts.
+4. Run the checks below. For catalog changes run the isolated continuity
+   test described in scripts/qa-catalogo/CONTINUIDAD.md against Kind Rock,
+   verify production age limits independently, and observe the next ERP job.
+   Keep rollback artifacts outside the repository.
 
 ### SQL or infrastructure
 
@@ -116,7 +127,7 @@ For a production release, verify the applicable gates:
   `sqlConnected=true`, `sqlSecurityEnabled=true`, `maintenanceMode=false`, and
   `timerDisableState=none`
 - read-only authentication/authorization boundaries and protected-route `401`
-- all six timers when API/timer behavior changed
+- all registered timers checked individually when API/timer behavior changed
 - audit persistence and outbox health
 - attachment downloads and inline PDF/image/video behavior
 - reads for every storage provider still referenced by SQL

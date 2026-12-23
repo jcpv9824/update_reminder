@@ -50,7 +50,7 @@ const directory = createCatalogDirectoryHttp({
   readDisplayDocuments: (input, sourceIds) => addCatalogCustomerDocuments(input, environment(), matchKeyVersion(), sourceIds),
   readPublishedDirectory: (allowedSourceIds, actorId) => readSqlCatalogCustomerSnapshots({
     allowedSourceIds,
-    ...(catalogDirectoryV2Enabled() ? { actorId, includeSagDirectory: true } : {}),
+    ...(catalogDirectoryV2Enabled() ? { actorId, includeSagDirectory: true, displayOnly: true } : {}),
     environment: environment(),
     matchKeyVersion: matchKeyVersion(),
   }),

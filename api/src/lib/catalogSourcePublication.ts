@@ -114,7 +114,10 @@ export async function publishClaimedCatalogSource(claim: CatalogRefreshClaim, io
 
 async function publishSource(source: SqlCatalogSourceBinding, operator: OperatorPin, cfg: NonNullable<ReturnType<typeof keyConfig>>,
   sagPolicy: CatalogSagIdentityPolicy | undefined, io: PublicationDependencies, recheck?: () => Promise<SqlCatalogSourceBinding | undefined>) {
-  const deadline = AbortSignal.timeout(40_000);
+  // Allow a slow ERP import to finish before the 120 s lease expires.
+  // Leave 40 s for publication and cleanup. Interactive reads keep their limits.
+  const backgroundErp = operator.kind === "worker" && source.role === "erp-customers";
+  const deadline = AbortSignal.timeout(backgroundErp ? 80_000 : 40_000);
   const secret = await io.getSecret(cfg.name, AbortSignal.any([deadline, AbortSignal.timeout(5_000)]), cfg.version);
   if (!/^[a-f0-9]{64}$/i.test(secret) || deadline.aborted) return "not_configured" as const;
   const matchKey = Buffer.from(secret, "hex");
@@ -130,7 +133,7 @@ async function publishSource(source: SqlCatalogSourceBinding, operator: Operator
     } : publisher;
     const outcome = await refreshCatalogCustomerSource({ binding: source, environment: operator.environment,
       bindingRevision: source.bindingVersion, sink, matchKey, matchKeyVersion: cfg.keyVersion,
-      sagPolicy, signal: deadline, now: () => observedAt, transport: async () => {
+      sagPolicy, backgroundErp, signal: deadline, now: () => observedAt, transport: async () => {
         // Reserve first. A changed binding must fail closed before opening the external connection.
         const chosen = recheck ? await recheck() : source;
         if (!chosen) throw new Error("catalog_refresh_stale_source");

@@ -9,6 +9,8 @@ export const TIMER_FUNCTION_NAMES = [
   "sendAdministrativeReminders",
   "sendBlockedReminders",
   "processEmailOutbox",
+  "processCatalogRefresh",
+  "checklistEvidenceSweep",
 ] as const;
 
 export type TimerDisableState = "all" | "none" | "partial";

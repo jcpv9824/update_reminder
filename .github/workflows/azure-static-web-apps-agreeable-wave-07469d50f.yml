@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20.19.0'
+          node-version: '22.23.5'
           cache: npm
           cache-dependency-path: |
             api/package-lock.json
@@ -48,14 +48,36 @@ jobs:
       - name: Audit all frontend dependencies
         working-directory: frontend
         run: npm run security:audit
-      - name: Test and build frontend
+      - name: Verify catalog readiness checker
+        run: node --test scripts/qa-catalogo/verificar.test.mjs
+      - name: Test frontend
+        working-directory: frontend
+        run: npm test
+      - name: Build the release bundle once
         working-directory: frontend
         env:
+          VITE_API_BASE_URL: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'https://erpupdsch4645-api.azurewebsites.net/api' || 'https://erpupdsch4645-qa-api.azurewebsites.net/api' }}
           VITE_GUIDE_BUILDER_ENABLED: "true"
-          VITE_WHATS_NEW_ENABLED: "false"
+          VITE_WHATS_NEW_ENABLED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           VITE_WHATS_NEW_PROTOTYPE: "false"
-          VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED: ${{ github.event_name == 'push' && vars.PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED == 'true' }}
-        run: npm test && VITE_PORTAL_CATALOG_CLIENTS_READ_ENABLED=${{ github.event_name == 'push' }} VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED=${{ github.event_name == 'push' && vars.PORTAL_CATALOG_DIRECTORY_V2_ENABLED == 'true' }} npm run build
+          VITE_PORTAL_CATALOG_CLIENTS_READ_ENABLED: "true"
+          VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED: "true"
+          VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED: "true"
+          VITE_PORTAL_CATALOG_SCHEDULE_UI_ENABLED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          VITE_PORTAL_CATALOG_DRAFT_PREVIEW_ENABLED: "false"
+          VITE_PORTAL_CATALOG_DRAFT_PROPOSALS_ENABLED: "false"
+          VITE_PORTAL_CATALOG_DRAFT_MATERIALIZATION_ENABLED: "false"
+          VITE_PORTAL_CATALOG_COPY_PROPOSALS_ENABLED: "false"
+        run: |
+          node ../scripts/qa-catalogo/perfil-web.mjs
+          npm run build
+          grep -Fq "$VITE_API_BASE_URL" dist/assets/*.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portal-web
+          path: frontend/dist/
+          if-no-files-found: error
+          retention-days: 3
 
   build_and_deploy_job:
     needs: quality_gate
@@ -80,36 +102,20 @@ jobs:
                const coredemo = require('@actions/core')
                return await coredemo.getIDToken()
            result-encoding: string
-      - name: Build And Deploy
+      - uses: actions/download-artifact@v4
+        with:
+          name: portal-web
+          path: frontend/dist
+      - name: Deploy tested web bundle
         id: builddeploy
         uses: Azure/static-web-apps-deploy@v1
-        env:
-          VITE_API_BASE_URL: https://erpupdsch4645-api.azurewebsites.net/api
-          VITE_GUIDE_BUILDER_ENABLED: "true"
-          VITE_WHATS_NEW_ENABLED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          VITE_WHATS_NEW_PROTOTYPE: "false"
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_AGREEABLE_WAVE_07469D50F }}
           action: "upload"
-          ###### Repository/Build Configurations - These values can be configured to match your app requirements. ######
-          # For more information regarding Static Web App workflow configurations, please visit: https://aka.ms/swaworkflowconfig
-          app_location: "./frontend" # App source code path
-          api_location: "" # Api source code path - optional
-          output_location: "dist" # Built app content directory - optional
-          app_build_command: >-
-            VITE_API_BASE_URL=https://erpupdsch4645-api.azurewebsites.net/api
-            VITE_GUIDE_BUILDER_ENABLED=true
-            VITE_WHATS_NEW_ENABLED=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-            VITE_WHATS_NEW_PROTOTYPE=false
-            VITE_PORTAL_CATALOG_CLIENTS_READ_ENABLED=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-            VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED == 'true' }}
-            VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PORTAL_CATALOG_DIRECTORY_V2_ENABLED == 'true' }}
-            VITE_PORTAL_CATALOG_SCHEDULE_UI_ENABLED=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-            VITE_PORTAL_CATALOG_DRAFT_PREVIEW_ENABLED=false
-            VITE_PORTAL_CATALOG_DRAFT_PROPOSALS_ENABLED=false
-            VITE_PORTAL_CATALOG_DRAFT_MATERIALIZATION_ENABLED=false
-            VITE_PORTAL_CATALOG_COPY_PROPOSALS_ENABLED=false
-            npm run build
+          app_location: "./frontend/dist"
+          api_location: ""
+          output_location: ""
+          skip_app_build: true
           github_id_token: ${{ steps.idtoken.outputs.result }}
           ###### End of Repository/Build Configurations ######
 

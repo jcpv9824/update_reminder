@@ -117,3 +117,10 @@ describe("refreshCatalogCustomerSource", () => {
     expect(sink.recordFailure).not.toHaveBeenCalled();
   });
 });
+
+it.each([[true, 70_000], [false, 45_000]] as const)("presupuesto de lectura ERP de fondo %s", async (backgroundErp, expected) => {
+  const { args } = setup([]);
+  const read = vi.spyOn(args.transport, "withConsistentRead");
+  await refreshCatalogCustomerSource({ ...args, backgroundErp });
+  expect(read.mock.calls[0][0].timeoutMs).toBe(expected);
+});

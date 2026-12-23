@@ -40,6 +40,18 @@ const records: CatalogSnapshotCustomerRow[] = [
 const coverage: CatalogSnapshotCoverageRow[] = [{ source_id: sagId, issuer: "CO", document_type: "NIT" }];
 
 describe("customer catalog published snapshots", () => {
+  it.each(["production", "qa"] as const)("keeps the ERP identity only on partial %s display reads", environment => {
+    const display = { ...scope, environment, includeSagDirectory: true, actorId: "actor", displayOnly: true };
+    const stale = [{ ...headers[0], revision_state: "stale" as const }, headers[1]];
+    const graph = { rows: [{ customer_id: publicId, display_name: "Cliente ERP",
+      sag_record_id: 17, sag_only: false }], sagReady: true, partial: true };
+    const view = mapCatalogCustomerSnapshots(display, stale, records, coverage, graph);
+    const page = buildCatalogCustomerDirectory(view, { state: "active_or_unverified", web: "in_web" });
+    expect(page).toMatchObject({ partial: true, items: [{id: publicId, state: "unverified"}] });
+    expect(page.sources[0]).toMatchObject({ revisionState: "stale", verifiedAt: date.toISOString() });
+    expect(() => mapCatalogCustomerSnapshots({...display, displayOnly: false}, stale, records, coverage, graph)).toThrow();
+    expect(() => mapCatalogCustomerSnapshots({...display, allowedSourceIds: new Set<string>()}, stale, records, coverage, graph)).toThrow();
+  });
   it("requires actor authorization and verified common graph evidence for V2 without altering ERP identity", () => {
     const v2 = { ...scope, includeSagDirectory: true, actorId: "actor-prueba" };
     const reconciled = { rows: [{ customer_id: publicId, display_name: "Cliente ERP",
