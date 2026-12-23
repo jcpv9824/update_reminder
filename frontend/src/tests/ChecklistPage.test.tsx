@@ -114,9 +114,10 @@ describe("P03 · Trabajar o consultar", () => {
   });
   it("CA-12 CA-17 quitar evidencia guardada es local hasta guardar y no llama DELETE", async () => {
     const evidenceId = "88888888-8888-4888-8888-888888888888";
-    http.get.mockResolvedValue({ ...saved, points: [{ ...saved.points[0], evidence: [{ id: evidenceId, pointId: points[0].id, kind: "link", status: "saved", url: "https://example.test/" }] }, saved.points[1]] }); http.put.mockResolvedValue(saved); mount();
+    http.get.mockImplementation(async path => path.includes("?") ? index : { ...saved, points: [{ ...saved.points[0], evidence: [{ id: evidenceId, pointId: points[0].id, kind: "link", status: "saved", url: "https://example.test/" }] }, saved.points[1]] }); http.put.mockResolvedValue(saved); mount();
     fireEvent.click(await screen.findByRole("button", { name: "Quitar https://example.test/" })); expect(http.put).not.toHaveBeenCalled(); expect(http.del).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /^Guardar$/ }));
     await waitFor(() => expect(http.put.mock.calls[0][1].evidence).toEqual({ add: [], remove: [evidenceId] }));
+    expect(await screen.findByRole("table", { name: "Checklists" })).toBeVisible();
   });
 });
