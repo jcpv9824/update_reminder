@@ -52,6 +52,6 @@
   "overrides": {
     "@azure/core-rest-pipeline": "1.23.0",
     "@azure/core-xml": "1.5.0",
-    "axios": "1.21.0"
+    "axios": "1.23.0"
   }
 }
