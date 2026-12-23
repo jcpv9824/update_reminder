@@ -135,7 +135,7 @@ export function databaseErrorMessage(error: unknown): CompanyLogoError {
     return new CompanyLogoError("El servidor rechazó el usuario o la contraseña de SQL. Revíselos e intente de nuevo.", 400);
   }
   const text = `${(error as { message?: string })?.message ?? ""} ${(candidate?.originalError as { message?: string } | undefined)?.message ?? ""}`;
-  if (code === "EPLAINTEXTLOGIN" || /plaintext sql traffic blocked/i.test(text)) {
+  if (code === "EPLAINTEXTLOGIN" || code === "EENCRYPT" || candidate?.originalError?.code === "EENCRYPT" || /plaintext sql traffic blocked/i.test(text)) {
     return new CompanyLogoError("El servidor de base de datos no aceptó una conexión cifrada. Por seguridad no se envió la contraseña. Pida a Infraestructura habilitar el cifrado (TLS) en ese servidor.", 400);
   }
   if (code === "EINTERNALDESTINATION" || /internal or invalid address/i.test(text)) {
