@@ -7,10 +7,10 @@ const [server,port]=p.SQL_SERVER_HOST.split(",");
 const pool=await sql.connect({server,port:Number(port),user:p.SQL_USERNAME,password:p.SQL_PASSWORD,database:p.SQL_DATABASE,options:{encrypt:true,trustServerCertificate:false},connectionTimeout:30000,requestTimeout:30000});
 const assert=require("node:assert/strict");
 const lib=k=>requireQA('./dist/src/lib/'+k);
+const s=lib("catalogCustomerSnapshotsSqlRepository"),v=lib("catalogObservedInventoryV2SqlRepository"),dir=lib("catalogCustomerDirectory");
+const scope={actorId:"fixture",allowedSourceIds:new Set(["00000000-0000-4000-8000-000000000001"]),environment:"qa",matchKeyVersion:1,includeSagDirectory:true,displayOnly:true};
 // Simula la rama de produccion solo en variables de tabla de QA.
 // La guarda de DB_NAME en continuidad.sql sigue activa.
-// Simula la rama de producci�n �nicamente sobre variables de tabla en la base QA.
-// La guarda de DB_NAME en continuidad.sql sigue activa, sin sustituci�n.
 const productionModel=process.argv.includes("--modelo-produccion");
 if(productionModel) scope.environment="production";
 let init=fs.readFileSync(__dirname+"/continuidad.sql","utf8");
@@ -52,7 +52,7 @@ if(process.argv.includes("--selector")){
  console.log("selector: coincidencia, vacio autorizado y revocacion OK");
 }
 if(!productionModel && !process.argv.includes("--solo-publicado")){
-Object.assign(process.env,{PORTAL_SAG_ENVIRONMENT:"qa",SQL_DATABASE:"PortalSAGWeb-TEST",PORTAL_QA_LIVE_CLIENTS_ENABLED:"true",PORTAL_CATALOG_MATCH_KEY_SECRET_NAME:"fixture",PORTAL_CATALOG_MATCH_KEY_SECRET_VERSION:"a".repeat(32)});
+Object.assign(process.env,{PORTAL_SAG_ENVIRONMENT:scope.environment,SQL_DATABASE:"PortalSAGWeb-TEST",PORTAL_QA_LIVE_CLIENTS_ENABLED:"true",PORTAL_CATALOG_MATCH_KEY_SECRET_NAME:"fixture",PORTAL_CATALOG_MATCH_KEY_SECRET_VERSION:"a".repeat(32)});
 const allowed=scope.allowedSourceIds;
 const bindings=["erp-customers","sag-admin"].map((role,i)=>({id:"00000000-0000-4000-8000-00000000000"+(i+1),role,canReadCurrentProfile:true,state:"active",environment:"qa",contractVersion:i?"sag_admin_v2":"erp_v1",issuerScope:"CO:NIT"}));
 lib("sql").getSqlPool=async()=>pool;
