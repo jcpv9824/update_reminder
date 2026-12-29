@@ -6,7 +6,9 @@ import { runSqlTransaction } from "./sqlTransaction";
 // Use the captured heads in the same transaction as the page. Never expose source or revision keys.
 export const catalogDisplayRevisionSql = `CONVERT(char(64), HASHBYTES('SHA2_256', (
   SELECT @observedActor AS actor_key, @observedIsSuper AS is_super, @observedSagReady AS sag_ready,
-    (SELECT a.source_key FROM @observedAllowed a ORDER BY a.source_key FOR JSON PATH) AS [scope],
+    (SELECT a.source_key,a.source_id,a.label FROM @observedAllowed a ORDER BY a.source_key FOR JSON PATH) AS [scope],
+    -- Even an inaccessible ERP without a publication can prevent a SAG-only identity.
+    (SELECT b.source_key FROM @observedErpBindings b ORDER BY b.source_key FOR JSON PATH) AS [bindings],
     (SELECT h.source_key,h.revision_key,head.attempt_status,
       CASE WHEN r.verified_until>@observedNow THEN 1 ELSE 0 END AS fresh
     FROM @observedHeads h

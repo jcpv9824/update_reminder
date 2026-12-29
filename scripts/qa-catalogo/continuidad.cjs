@@ -7,10 +7,10 @@ const [server,port]=p.SQL_SERVER_HOST.split(",");
 const pool=await sql.connect({server,port:Number(port),user:p.SQL_USERNAME,password:p.SQL_PASSWORD,database:p.SQL_DATABASE,options:{encrypt:true,trustServerCertificate:false},connectionTimeout:30000,requestTimeout:30000});
 const assert=require("node:assert/strict");
 const lib=k=>requireQA('./dist/src/lib/'+k);
-const s=lib("catalogCustomerSnapshotsSqlRepository"),v=lib("catalogObservedInventoryV2SqlRepository"),dir=lib("catalogCustomerDirectory");
-const scope={actorId:"fixture",allowedSourceIds:new Set(["00000000-0000-4000-8000-000000000001"]),environment:"qa",matchKeyVersion:1,includeSagDirectory:true,displayOnly:true};
-// Simula la rama de producción únicamente sobre variables de tabla en la base QA.
-// La guarda de DB_NAME en continuidad.sql sigue activa, sin sustitución.
+// Simula la rama de produccion solo en variables de tabla de QA.
+// La guarda de DB_NAME en continuidad.sql sigue activa.
+// Simula la rama de producciï¿½n ï¿½nicamente sobre variables de tabla en la base QA.
+// La guarda de DB_NAME en continuidad.sql sigue activa, sin sustituciï¿½n.
 const productionModel=process.argv.includes("--modelo-produccion");
 if(productionModel) scope.environment="production";
 let init=fs.readFileSync(__dirname+"/continuidad.sql","utf8");
@@ -29,7 +29,7 @@ try{return await realQuery.call(this,init+isolated)}catch(e){console.log('sql',e
 }
 if(process.argv.includes("--selector")){
  // Perfil aislado. Solo se usan las tablas locales declaradas en continuidad.sql.
- Object.assign(process.env,{PORTAL_SAG_ENVIRONMENT:"qa",PORTAL_CATALOG_MATCH_KEY_VERSION:"1",
+ Object.assign(process.env,{PORTAL_SAG_ENVIRONMENT:scope.environment,PORTAL_CATALOG_MATCH_KEY_VERSION:"1",
    PORTAL_CATALOG_CLIENTS_READ_ENABLED:"true"});
  const picker=lib("checklistErpClients");
  const actor={id:"fixture",canCreate:true};

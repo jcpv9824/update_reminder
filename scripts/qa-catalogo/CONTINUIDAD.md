@@ -37,3 +37,24 @@ Antes de atribuirlo a una fase concreta, medir en la función de producción los
 
 Con Node 22, desde la raíz de api compilada y QA_PROFILE_FILE definido para TEST, ejecutar
 `node ../scripts/qa-catalogo/continuidad.cjs --modelo-produccion`. El adaptador sustituye el nombre lógico solo en la consulta de lectura. La guarda inicial de la base QA permanece intacta. Verificar el caso vigente, intento fallido, acceso revocado, cambio de perfil y el límite de 24 horas a ambos lados. Las cuatro consultas deben conservar los registros hasta el límite con SAG Admin vigente y retirarlos al vencer. Un respaldo no habilita operaciones.
+
+## Lecturas diferidas y selector del 29 de diciembre
+
+Para las versiones que consultan publicaciones de SQL en ambas instalaciones, ejecutar desde la raíz con QA_PROFILE_FILE de TEST y cada paquete extraído con sus dependencias.
+
+```powershell
+$prueba = (Resolve-Path scripts/qa-catalogo/continuidad.cjs).Path
+foreach ($variante in @('qa','produccion')) {
+  $dir = if ($variante -eq 'qa') { $paqueteQA } else { $paqueteProduccion }
+  $modo = if ($variante -eq 'qa') { '--solo-publicado' } else { '--modelo-produccion' }
+  Push-Location -LiteralPath $dir -ErrorAction Stop
+  try {
+    node $prueba $modo --selector
+    if ($LASTEXITCODE) { throw "Falló continuidad de $variante" }
+  } finally { Pop-Location }
+}
+```
+
+La rama de producción se simula en tablas variables de TEST. No cambiar el destino físico. En las cuatro vistas validar primero registros y paginación, después documentos opcionales. Repetir con nueva revisión, otra cuenta y acceso revocado. Medir primera carga y repetición por separado. Registrar duración, cantidad y estado sin nombres, búsquedas, documentos ni identificadores. En Checklists escribir tres letras, confirmar coincidencias y seleccionar sin guardar. Una publicación expirada puede servir para consulta dentro del límite permitido, nunca para crear un checklist. Una sesión sin acceso ERP debe indicar el motivo. Ante un error de autorización, una vista vacía inesperada o documentos cruzados, detener la promoción.
+
+Para la migración 094 usar una sesión de migración independiente, respaldo reciente y los lotes de Render-CatalogErpIdentityMigration.ps1 con Rehearse y luego Apply por entorno. Comprobar Status con Render-CatalogErpIdentityMaintenance.ps1 y ejecutar Backfill en lotes cortos con seguimiento de bloqueos y duración de publicación. Rollback restaura el procedimiento 065, conserva las tablas auxiliares y el historial. No conceder al usuario de la aplicación acceso al esquema migration.

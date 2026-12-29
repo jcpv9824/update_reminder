@@ -267,6 +267,14 @@ foreach ($name in $expected) {
           $batches["$environment/$action"]=$batch
         }
       }
+      $migrationRenderer=Join-Path $PSScriptRoot 'Render-CatalogErpIdentityMigration.ps1'
+      foreach ($environment in @('qa','production')) {
+        foreach ($action in @('Rehearse','Apply')) {
+          $batch=& $migrationRenderer -Environment $environment -Action $action -SqlDirectory $resolvedSqlDirectory
+          if ($batch -isnot [string]) { throw "Invalid ERP migration batch $environment/$action" }
+          $batches["$environment/$action"]=$batch
+        }
+      }
       foreach ($entry in $batches.GetEnumerator()) {
         $reader=[IO.StringReader]::new($entry.Value)
         try {
@@ -275,7 +283,7 @@ foreach ($name in $expected) {
         } finally { $reader.Dispose() }
         if ($moduleErrors.Count) { throw "Invalid ERP SQL $($entry.Key): $($moduleErrors[0].Message)" }
       }
-      Write-Host 'PASS ERP dispatch, helper and QA/production maintenance batches' -ForegroundColor Green
+      Write-Host 'PASS ERP dispatch, helper and QA/production migration and maintenance batches' -ForegroundColor Green
     }
     if ($name -ceq '084_catalog_sag_target_exact_domain.sql') {
       $rewrite=[System.IO.File]::ReadAllText($path)

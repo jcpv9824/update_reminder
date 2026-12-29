@@ -114,6 +114,42 @@ describe("customer catalog published snapshots", () => {
     expect(statement).not.toMatch(/p\.(?:server_host|server_port|login_name|password_secret_name)\b/);
   });
 
+  it("reuses visual bodies only after fresh SQL authorization and matching sealed heads", async () => {
+    sqlMocks.input.mockReturnThis();
+    const view = { ...scope, actorId: "display-actor", includeSagDirectory: true, displayOnly: true };
+    const stamp = "A".repeat(64);
+    const full = (revisionStamp: string) => ({ recordsets: [headers, records, coverage, [{
+      customer_id: publicId, display_name: "Cliente ERP", sag_record_id: 17, sag_only: false,
+    }], [{ sag_ready: true, partial: false, revisionStamp }]] });
+    const hit = (revisionStamp: string) => ({ recordsets: [[{ revisionStamp }]] });
+    const read = async (result: unknown, actorId = view.actorId) => {
+      sqlMocks.transaction.mockImplementationOnce(async work => work({}));
+      sqlMocks.query.mockResolvedValueOnce(result);
+      return readSqlCatalogCustomerSnapshots({ ...view, actorId });
+    };
+    const sent = () => sqlMocks.input.mock.calls.filter(([name]) => name === "displayFingerprint").at(-1)?.[2];
+    const first = await read(full(stamp));
+    expect(sent()).toBeNull();
+    expect(await read(hit(stamp))).toEqual(first);
+    expect(sent()).toBe(stamp);
+    const sql = sqlMocks.query.mock.calls.at(-1)![0] as string;
+    expect(sql.indexOf("security.catalog_source_readers")).toBeLessThan(sql.indexOf("IF @displayStamp=@displayFingerprint"));
+    expect(sql.indexOf("IF @displayStamp=@displayFingerprint")).toBeLessThan(sql.indexOf("INSERT @observedErp\n"));
+    expect(sql).toContain("FROM @observedErpBindings");
+    expect(sql).toContain("ORDER BY h.source_key FOR JSON PATH");
+    expect(sql).toContain("r.verified_until>@observedNow");
+    expect(sql).toContain("RETURN;");
+    await read(full(stamp), "another-actor");
+    expect(sent()).toBeNull();
+    const next = "B".repeat(64);
+    expect((await read(full(next))).revisionStamp).toBe(next);
+    expect(sent()).toBe(stamp);
+    await expect(read(hit(stamp))).rejects.toThrow("inconsistente");
+    expect(sent()).toBe(next);
+    await expect(read(hit(next))).rejects.toThrow("inconsistente");
+    expect(sent()).toBeNull();
+  });
+
   it("reads only verified ERP bodies for the V2 Novedades picker under the same live authorization gates", async () => {
     sqlMocks.input.mockReturnThis();
     const tx = {};

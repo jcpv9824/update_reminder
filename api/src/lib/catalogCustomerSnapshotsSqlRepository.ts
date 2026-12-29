@@ -12,38 +12,37 @@ import {
 } from "./catalogCustomerDirectory";
 import type { CatalogEnvironment, CatalogSourceRole } from "./catalogSourceConfiguration";
 import { getSqlPool } from "./sql";
-import { catalogDisplayIdentitySql, catalogConsultationIdentityHeadsSql, catalogConsultationIdentitySql } from "./catalogReconciledIdentitySql";
+import { catalogDisplayIdentityHeadsSql, catalogDisplayIdentityBodySql, catalogConsultationIdentityHeadsSql, catalogConsultationIdentitySql } from "./catalogReconciledIdentitySql";
 import { runSqlTransaction } from "./sqlTransaction";
 
 const maxSources = 32;
 const maxRows = 100_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const pickerTtlMs = 60_000;
-const maxPickerEntries = 16;
-const maxPickerRows = 20_000;
-const maxPickerRowsPerActor = 8_000;
-type PickerMemo = { stamp: Buffer; projection: CatalogDirectoryInput; rows: number; until: number };
-const pickerMemo = new Map<string, PickerMemo>();
+const memoTtlMs = 60_000;
+type SnapshotMemo = { stamp: Buffer; projection: CatalogDirectoryInput; rows: number; until: number };
+const pickerMemo = { entries: new Map<string, SnapshotMemo>(), maxRows: 20_000, maxRowsPerActor: 8_000 };
+const displayMemo = { entries: new Map<string, SnapshotMemo>(), maxRows: 60_000, maxRowsPerActor: 20_000 };
 
-function freshPickerMemo(key: string) {
+function freshMemo(entries: Map<string, SnapshotMemo>, key: string) {
   const now = Date.now();
-  for (const [id, value] of pickerMemo) if (value.until <= now) pickerMemo.delete(id);
-  const entry = pickerMemo.get(key);
+  for (const [id, value] of entries) if (value.until <= now) entries.delete(id);
+  const entry = entries.get(key);
   if (entry) {
-    pickerMemo.delete(key);
-    pickerMemo.set(key, entry);
+    entries.delete(key);
+    entries.set(key, entry);
   }
   return entry;
 }
 
-function rememberPicker(key: string, stamp: Buffer, projection: CatalogDirectoryInput, rows: number) {
-  pickerMemo.delete(key);
-  if (!rows || rows > maxPickerRowsPerActor || !projection.erp.some(source => source.state === "verified")) return;
-  pickerMemo.set(key, { stamp, projection, rows, until: Date.now() + pickerTtlMs });
-  let total = [...pickerMemo.values()].reduce((sum, entry) => sum + entry.rows, 0);
-  for (const [id, entry] of pickerMemo) {
-    if (pickerMemo.size <= maxPickerEntries && total <= maxPickerRows) break;
-    pickerMemo.delete(id);
+function rememberSnapshot(cache: typeof pickerMemo, key: string, stamp: Buffer, projection: CatalogDirectoryInput, rows: number) {
+  const { entries, maxRows, maxRowsPerActor } = cache;
+  entries.delete(key);
+  if (!rows || rows > maxRowsPerActor || !projection.erp.some(source => source.state === "verified")) return;
+  entries.set(key, { stamp, projection, rows, until: Date.now() + memoTtlMs });
+  let total = [...entries.values()].reduce((sum, entry) => sum + entry.rows, 0);
+  for (const [id, entry] of entries) {
+    if (entries.size <= 16 && total <= maxRows) break;
+    entries.delete(id);
     total -= entry.rows;
   }
 }
@@ -373,6 +372,21 @@ export const catalogErpAutocompleteSql = `
   ${readSnapshots(true, true)}
 `;
 
+// A hit still runs the full live scope, profile, publication and freshness checks.
+const displaySnapshotsSql = `
+  ${catalogDisplayIdentityHeadsSql}
+  DECLARE @displayStamp char(64)=${catalogDisplayRevisionSql};
+  IF @displayStamp=@displayFingerprint
+  BEGIN
+    SELECT @displayStamp AS revisionStamp;
+    RETURN;
+  END;
+  ${catalogDisplayIdentityBodySql}
+  ${readSnapshots(true)}
+  SELECT customer_id,customer_name AS display_name,source_record_id AS sag_record_id,sag_only FROM @observedIdentity;
+  SELECT @observedSagReady AS sag_ready,@observedPartial AS partial,@displayStamp AS revisionStamp;
+`;
+
 /** Service-only SELECTs against Portal SQL; never connects to ERP or SAG data sources. */
 export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnapshotsReadScope,
   transaction?: sql.Transaction): Promise<CatalogDirectoryInput> {
@@ -383,13 +397,15 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
   if ((v2 || checklistAutocomplete) && (typeof scope.actorId !== "string" || !scope.actorId.trim() || scope.actorId.length > 128 ||
       /\p{C}/u.test(scope.actorId))) fail();
   if (!allowed.size && !v2) return mapCatalogCustomerSnapshots(scope, [], [], []);
-  const memoKey = erpAutocomplete && !scope.sourcePriorityById && !scope.preferredSourceByCustomer
-    ? JSON.stringify([checklistAutocomplete ? "checklists" : "novedades", scope.environment, scope.actorId, scope.matchKeyVersion, [...allowed].sort()])
+  const display = v2 && !erpAutocomplete && scope.displayOnly === true && !transaction;
+  const cache = display ? displayMemo : pickerMemo;
+  const memoKey = (erpAutocomplete || display) && !scope.sourcePriorityById && !scope.preferredSourceByCustomer
+    ? JSON.stringify([display ? "clientes" : checklistAutocomplete ? "checklists" : "novedades", scope.environment, scope.actorId, scope.matchKeyVersion, [...allowed].sort()])
     : null;
   // This cache supplies row bodies, never evidence of an authorized source or
   // a fresh head. Bodies are never shared between actors; every transaction
   // still checks the scope and versions against SQL before reusing one.
-  const memo = memoKey ? freshPickerMemo(memoKey) : undefined;
+  const memo = memoKey ? freshMemo(cache.entries, memoKey) : undefined;
   try {
     const read = async (request: sql.Request) => {
       request
@@ -403,17 +419,22 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
           .input("selectedSourceIds", sql.NVarChar(sql.MAX), null);
       }
       if (erpAutocomplete) request.input("pickerFingerprint", sql.VarBinary(32), memo?.stamp ?? null);
-      const result = await request.query(checklistAutocomplete ? catalogChecklistErpAutocompleteSql :
+      if (display) request.input("displayFingerprint", sql.VarChar(64), memo?.projection.revisionStamp ?? null);
+      const result = await request.query(display ? displaySnapshotsSql : checklistAutocomplete ? catalogChecklistErpAutocompleteSql :
         erpAutocomplete ? catalogErpAutocompleteSql : v2 ? `
-        ${scope.displayOnly && !transaction ? catalogDisplayIdentitySql : catalogConsultationIdentitySql}
+        ${catalogConsultationIdentitySql}
         ${readSnapshots(true)}
         SELECT customer_id,customer_name AS display_name,source_record_id AS sag_record_id,sag_only FROM @observedIdentity;
-        SELECT @observedSagReady AS sag_ready,@observedPartial AS partial
-          ${scope.displayOnly && !transaction ? `, ${catalogDisplayRevisionSql} AS revisionStamp` : ""};
+        SELECT @observedSagReady AS sag_ready,@observedPartial AS partial;
       ` : scope.erpOnly ? catalogChecklistErpSnapshotsSql : readSnapshots(false));
+      if (!Array.isArray(result.recordsets) || !result.recordsets.every(Array.isArray)) fail();
+      if (display && result.recordsets.length === 1) {
+        const hit = result.recordsets[0];
+        if (!memo || hit.length !== 1 || displayRevisionStamp(hit[0]?.revisionStamp) !== memo.projection.revisionStamp) fail();
+        return memo.projection;
+      }
       const expectsGraph = v2 && !erpAutocomplete;
-      if (!Array.isArray(result.recordsets) || result.recordsets.length !== (expectsGraph ? 5 : erpAutocomplete ? 4 : 3) ||
-          !result.recordsets.every(Array.isArray)) fail();
+      if (result.recordsets.length !== (expectsGraph ? 5 : erpAutocomplete ? 4 : 3)) fail();
       const sets = result.recordsets as unknown as unknown[][];
       const [headers, records, scopes] = (erpAutocomplete ? sets.slice(1) : sets) as [
         CatalogSnapshotHeaderRow[], CatalogSnapshotCustomerRow[], CatalogSnapshotCoverageRow[],
@@ -438,11 +459,12 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
         if (typeof row.sag_ready !== "boolean" || typeof row.partial !== "boolean") fail();
         reconciled = { rows: extraSets[3] as CatalogReconciledDirectoryRow[],
           sagReady: row.sag_ready, partial: row.partial,
-          ...(scope.displayOnly && !transaction ? { revisionStamp: displayRevisionStamp(row.revisionStamp) } : {}) };
+          ...(display ? { revisionStamp: displayRevisionStamp(row.revisionStamp) } : {}) };
       }
       const projection = mapCatalogCustomerSnapshots(erpAutocomplete ? { ...scope, includeSagDirectory: false } : scope,
         headers, records, scopes, reconciled);
-      if (memoKey && stamp) rememberPicker(memoKey, stamp, projection, records.length);
+      if (projection.revisionStamp) stamp = Buffer.from(projection.revisionStamp, "hex");
+      if (memoKey && stamp) rememberSnapshot(cache, memoKey, stamp, projection, records.length);
       return projection;
     };
     // A serializable read prevents ACL, profile or head changes between the
@@ -451,7 +473,7 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
       : v2 ? await runSqlTransaction(transaction => read(new sql.Request(transaction)))
       : await read((await getSqlPool()).request());
   } catch (error) {
-    if (memoKey) pickerMemo.delete(memoKey);
+    if (memoKey) cache.entries.delete(memoKey);
     // The checklist endpoint classifies timeout/unavailable but never serializes driver errors.
     if (scope.erpOnly && typeof error === "object" && error && "code" in error &&
       (error.code === "ETIMEOUT" || error.code === "ESOCKET" || error.code === "ENOTOPEN")) throw error;

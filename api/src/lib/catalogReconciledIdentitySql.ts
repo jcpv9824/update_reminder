@@ -220,4 +220,5 @@ export const catalogReconciledIdentitySql = reconciledIdentitySql(catalogReconci
 export const catalogConsultationIdentitySql = reconciledIdentitySql(catalogConsultationIdentityHeadsSql);
 // Only the four read-only screens may reuse a sealed ERP publication after expiry.
 export const catalogDisplayIdentityHeadsSql = reconciledIdentityHeadsSql(true, true);
-export const catalogDisplayIdentitySql = reconciledIdentitySql(catalogDisplayIdentityHeadsSql, true);
+export const catalogDisplayIdentityBodySql = reconciledIdentitySql("", true);
+export const catalogDisplayIdentitySql = catalogDisplayIdentityHeadsSql + catalogDisplayIdentityBodySql;
