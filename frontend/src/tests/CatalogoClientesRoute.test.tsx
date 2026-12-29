@@ -40,6 +40,36 @@ describe("indicadores de Clientes en la ruta", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("muestra nombres antes de los IDs y descarta documentos de la página anterior", async () => {
+    vi.stubEnv("VITE_PORTAL_CATALOG_CLIENTS_READ_ENABLED", "true");
+    vi.stubEnv("VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED", "true");
+    vi.stubEnv("VITE_PORTAL_CATALOG_AUTOMATION_ENABLED", "false");
+    const first = "a".repeat(64), second = "b".repeat(64);
+    let resolveFirst!: (value: unknown) => void;
+    const pending = new Promise(resolve => { resolveFirst = resolve; });
+    get.mockImplementation(async (path: string) => {
+      const params = new URL(path, "https://portal.example.invalid").searchParams;
+      const page = Number(params.get("page"));
+      const mode = params.get("documents");
+      if (mode === first) return pending;
+      if (mode === second) return { documentPage: second, documents: [{ customerId: cliente.id, displayDocument: "ID vigente" }] };
+      return { items: [{ ...cliente, displayDocument: null }], sources: [], sag: { state: "verified", verifiedAt: null },
+        partial: false, total: 26, page, pageSize: 25, documentPage: page === 1 ? first : second };
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><CatalogoClientesRoute /></QueryClientProvider>);
+    expect(await screen.findByText(cliente.name)).toBeInTheDocument();
+    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining("documents=" + first), { signal: expect.any(AbortSignal) }));
+    const signal = get.mock.calls.find(([path]) => path.includes("documents=" + first))![1].signal;
+    fireEvent.click(screen.getByRole("button", { name: /Siguiente/i }));
+    expect(await screen.findByText("ID vigente")).toBeInTheDocument();
+    expect(signal.aborted).toBe(true);
+    resolveFirst({ documentPage: first, documents: [{ customerId: cliente.id, displayDocument: "ID anterior" }] });
+    await pending;
+    expect(screen.queryByText("ID anterior")).not.toBeInTheDocument();
+    expect(screen.getByText("ID vigente")).toBeInTheDocument();
+  });
+
   it("envía el documento de búsqueda en el cuerpo de V2, no en la URL", async () => {
     vi.stubEnv("VITE_PORTAL_CATALOG_CLIENTS_READ_ENABLED", "true");
     vi.stubEnv("VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED", "true");

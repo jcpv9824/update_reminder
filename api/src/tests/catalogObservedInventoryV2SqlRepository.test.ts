@@ -63,7 +63,7 @@ describe("observed inventory SQL v2", () => {
   });
 
   it("scopes SQL to the authenticated actor and binds selected and global filters without interpolation", async () => {
-    spies.query.mockResolvedValue({ recordsets: [summary, [sqlRow], [{ id: sourceId, label: "ERP QA" }]] });
+    spies.query.mockResolvedValue({ recordsets: [[{ ...summary[0], revisionStamp: "A".repeat(64) }], [sqlRow], [{ id: sourceId, label: "ERP QA" }]] });
     const scope = { view: "domains" as const, actorId: "portal-user", allowedSourceIds: new Set([sourceId]),
       page: 3, pageSize: 25, environment: "qa" as const, matchKeyVersion: 2,
       search: "literal % _ ' --", environmentFilter: "production" as const,

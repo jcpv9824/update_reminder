@@ -1,3 +1,4 @@
+import { CatalogDocumentPageChanged, documentPageKey, pageChanged, parseDocumentPage, sameSources } from "./catalogDocumentPage";
 import type { HttpRequest, HttpResponseInit } from "@azure/functions";
 import {
   CatalogDirectoryError,
@@ -15,7 +16,8 @@ export type CatalogDirectoryHttpDependencies = {
   /** Trusted runtime flag only, never a query parameter. SQL rechecks the actor's SAG access. */
   includeSagDirectory?: () => boolean;
   readPublishedDirectory: (allowedSourceIds: ReadonlySet<string>, actorId?: string) => Promise<CatalogDirectoryInput>;
-  readDisplayDocuments?: (input: CatalogDirectoryInput, sourceIds?: readonly string[]) => Promise<CatalogDirectoryInput>;
+  readRevision?: (actorId: string, allowedSourceIds: ReadonlySet<string>) => Promise<string>;
+  readDisplayDocuments?: (input: CatalogDirectoryInput, sourceIds: readonly string[] | undefined, actorId: string) => Promise<CatalogDirectoryInput>;
 };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -107,15 +109,19 @@ export function createCatalogDirectoryHttp(deps: CatalogDirectoryHttpDependencie
       if ("status" in auth) {
         return auth.status === 401 ? response(401, { error: "No autenticado." }) : denied();
       }
-      const inputQuery = context !== "detail" ? parseCatalogDirectoryQuery(request.query) : undefined;
+      const includeSagDirectory = deps.includeSagDirectory?.() === true;
+      const params = new URLSearchParams(request.query);
+      const mode = parseDocumentPage(params);
+      if (mode && (!includeSagDirectory || context === "search" || params.has("search") ||
+        (context === "detail" && mode !== "deferred"))) throw new CatalogDirectoryError("invalid_filter");
+      const inputQuery = context !== "detail" ? parseCatalogDirectoryQuery(params) : undefined;
       if (context === "search") {
-        if (!deps.includeSagDirectory?.() || request.query.has("search") || !inputQuery) return notFound();
+        if (!includeSagDirectory || params.has("search") || !inputQuery) return notFound();
         inputQuery.search = await readSearchBody(request);
       }
       const id = request.params.id;
       if (context === "detail" && (!id || !uuid.test(id))) return notFound();
       const allowed = await deps.readAllowedSourceIds(auth.actorId);
-      const includeSagDirectory = deps.includeSagDirectory?.() === true;
       if (includeSagDirectory && inputQuery) {
         inputQuery.state ??= "active_or_unverified";
         inputQuery.web ??= "in_web";
@@ -128,11 +134,41 @@ export function createCatalogDirectoryHttp(deps: CatalogDirectoryHttpDependencie
       // The authenticated scope overrides repository input even if the reader is miswired.
       const input: CatalogDirectoryInput = { ...loaded, allowedSourceIds: allowed,
         sagOnlyCustomers: includeSagDirectory ? loaded.sagOnlyCustomers : undefined };
-      const view = includeSagDirectory && deps.readDisplayDocuments ? await deps.readDisplayDocuments(input, inputQuery?.sourceIds) : input;
+      if (mode && inputQuery) {
+        const page = buildCatalogCustomerDirectory({ ...input, showDocuments: false }, inputQuery);
+        const documentPage = documentPageKey(auth.actorId, allowed, inputQuery, input.revisionStamp, page);
+        if (mode === "deferred") {
+          return response(200, { ...page, ...(page.items.length && deps.readDisplayDocuments ? { documentPage } : {}) });
+        }
+        if (mode !== documentPage || !page.items.length || !deps.readDisplayDocuments) throw new CatalogDocumentPageChanged();
+
+        const ids = new Set(page.items.map(item => item.id));
+        const selected = new Set(inputQuery.sourceIds ?? allowed);
+        const visible: CatalogDirectoryInput = {
+          ...input,
+          erp: input.erp.filter(source => selected.has(source.sourceId) && source.state === "verified")
+            .map(source => ({ ...source, customers: source.customers.filter(row => ids.has(row.customerId)) })),
+          sagOnlyCustomers: input.sagOnlyCustomers?.filter(row => ids.has(row.customerId)),
+        };
+        const resolved = await deps.readDisplayDocuments(visible, inputQuery.sourceIds, auth.actorId);
+        const current = await deps.authorize(request);
+        if ("status" in current || auth.actorId !== current.actorId) return denied();
+        if (!sameSources(allowed, await deps.readAllowedSourceIds(auth.actorId)) ||
+          (deps.readRevision && input.revisionStamp !== await deps.readRevision(auth.actorId, allowed))) {
+          throw new CatalogDocumentPageChanged();
+        }
+        const labels = buildCatalogCustomerDirectory(resolved, { state: "all", web: "all", pageSize: 100 });
+        const documents = labels.items.flatMap(({ id, displayDocument }) =>
+          ids.has(id) && displayDocument ? [{ customerId: id, displayDocument }] : []);
+        return response(200, { documentPage, documents });
+      }
+      const view = !mode && includeSagDirectory && deps.readDisplayDocuments
+        ? await deps.readDisplayDocuments(input, inputQuery?.sourceIds, auth.actorId) : input;
       if (context !== "detail") return response(200, buildCatalogCustomerDirectory(view, inputQuery));
       const item = getCatalogCustomerDetail(view, id!.toLowerCase());
       return item ? response(200, item) : notFound();
     } catch (error) {
+      if (error instanceof CatalogDocumentPageChanged) return response(409, pageChanged);
       if (error instanceof CatalogDirectoryError && error.code === "invalid_filter") {
         return response(400, { error: "Filtro de catálogo inválido." });
       }

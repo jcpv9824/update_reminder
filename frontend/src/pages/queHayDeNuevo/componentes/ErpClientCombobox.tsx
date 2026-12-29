@@ -5,7 +5,7 @@ import type { ErpClientLookup } from "../contrato";
 const minimumLength = 3;
 const debounceMs = 120;
 
-export function ErpClientCombobox({ name, readOnly, scope, lookup, onSelect, label = "Cliente", labelPrefix = "6. ", helpText = "Escribe al menos 3 caracteres y selecciona un cliente del ERP.", onInputChange, isQueryValid }: {
+export function ErpClientCombobox({ name, readOnly, scope, lookup, onSelect, label = "Cliente", labelPrefix = "6. ", helpText = "Escribe al menos 3 caracteres y selecciona un cliente del ERP.", onInputChange, isQueryValid, lookupErrorMessage }: {
   name: string | null;
   readOnly: boolean;
   scope: string[];
@@ -16,6 +16,7 @@ export function ErpClientCombobox({ name, readOnly, scope, lookup, onSelect, lab
   helpText?: string;
   onInputChange?: () => void;
   isQueryValid?: (term: string) => boolean;
+  lookupErrorMessage?: (error: unknown) => string;
 }) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -110,7 +111,7 @@ export function ErpClientCombobox({ name, readOnly, scope, lookup, onSelect, lab
     </div>
     {popup && <div className="qhdn-erp-desplegable">
       {valid && (!isCurrent || result.isFetching) && <p role="status">Buscando…</p>}
-      {isCurrent && result.isError && <div className="qhdn-erp-error"><p role="alert">No se pudo consultar el catálogo del ERP.</p>
+      {isCurrent && result.isError && <div className="qhdn-erp-error"><p role="alert">{lookupErrorMessage?.(result.error) ?? "No se pudo consultar el catálogo del ERP."}</p>
         <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { retry(); inputRef.current?.focus(); }}>Reintentar</button><small>Pulsa Enter para reintentar.</small>
       </div>}
       {isCurrent && result.isSuccess && !result.isFetching && choices.length === 0 && <p role="status">Sin coincidencias en el ERP.</p>}

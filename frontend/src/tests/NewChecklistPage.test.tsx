@@ -9,6 +9,23 @@ async function selectClient() { fireEvent.change(await screen.findByRole("combob
 beforeAll(async () => { await import("../pages/checklists/ChecklistPage"); });
 beforeEach(() => { resetHttp(); http.get.mockImplementation(async path => path.includes("client-search") ? { items: [{ id: clientId, name: "Cliente ERP" }] } : { items: [], availableTemplates: available }); }); afterEach(cleanup);
 describe("P02 · Nuevo checklist", () => {
+  it("distingue acceso denegado, publicación vencida y cero coincidencias al reintentar", async () => {
+    const denied = "Solicite al administrador acceso a una fuente ERP.";
+    const stale = "El catálogo ERP no tiene una publicación verificada vigente. Avise al administrador.";
+    http.get.mockImplementationOnce(async () => ({ items: [], availableTemplates: available }))
+      .mockRejectedValueOnce({ status: 403, data: { error: "erp_source_forbidden", message: denied } })
+      .mockRejectedValueOnce({ status: 503, data: { error: "erp_unavailable", message: stale } })
+      .mockResolvedValueOnce({ items: [] });
+    mount();
+    const input = await screen.findByRole("combobox", { name: "Clientes" });
+    fireEvent.change(input, { target: { value: "cli" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(denied);
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(stale);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Sin coincidencias en el ERP.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
   it("CA-01 CA-03 CA-04 menos de tres letras no busca, escribir no selecciona y no preselecciona plantilla", async () => {
     mount(); const input = await screen.findByRole("combobox", { name: "Clientes" });
     fireEvent.change(input, { target: { value: "cl" } });

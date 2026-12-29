@@ -1,3 +1,4 @@
+import { useCatalogDocuments, type CatalogDocumentResponse } from "../hooks/useCatalogDocuments";
 import { catalogRecovery } from "../hooks/catalogRecovery";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
@@ -41,6 +42,7 @@ export type ResumenCatalogoCliente = Readonly<{
 }>;
 
 export type CatalogoClientesResponse = Readonly<{
+  documentPage?: string;
   items: readonly ResumenCatalogoCliente[];
   sources: readonly FuenteCatalogoCliente[];
   sag: Readonly<{ state: EstadoFuente; verifiedAt: string | null }>;
@@ -58,6 +60,7 @@ type Props = {
   scopeKey: string;
   /** Loaders must enforce authorization server-side, including every source and detail. */
   load: CargarCatalogoClientes;
+  loadDocuments?: (query: CatalogoClientesQuery, documentPage: string, signal: AbortSignal) => Promise<CatalogDocumentResponse>;
   loadDetail?: CargarDetalleCliente;
   indicadores?: CargadoresIndicadores;
   refreshService?: CatalogRefreshService;
@@ -131,7 +134,7 @@ export default function CatalogoClientesPage(props: Props) {
   return <CatalogoClientesContenido key={props.scopeKey} {...props} />;
 }
 
-function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, refreshService, canCreateChecklist }: Props) {
+function CatalogoClientesContenido({ scopeKey, load, loadDocuments, loadDetail, indicadores, refreshService, canCreateChecklist }: Props) {
   const id = useId();
   const queryClient = useQueryClient();
   const [filtros, setFiltros] = useState<CatalogoClientesQuery>(FILTROS_INICIALES);
@@ -165,18 +168,24 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
       queryClient.removeQueries(consultas);
     },
   });
-  const accesoDenegado = actualizacion.state === "denied";
+  const accesoRevocado = actualizacion.state === "denied";
   const consulta = useQuery({
     queryKey: ["catalogo-clientes", scopeKey, "lista", filtros],
     queryFn: ({ signal }) => actualizacion.read(signal, () => load(filtros, signal)),
     // The read endpoint interprets an omitted source filter as all, not none.
-    enabled: !sinFuentes && !accesoDenegado,
+    enabled: !sinFuentes && !accesoRevocado,
     refetchInterval: ({ state }) => catalogRecovery(state.status, state.dataUpdateCount,
       !refreshService && state.data?.partial === true, state.data?.total),
     retry: false,
     gcTime: 0,
   });
-  const pagina = sinFuentes || accesoDenegado || consulta.isError ? undefined : consulta.data;
+  const lista = sinFuentes || accesoRevocado || consulta.isError ? undefined : consulta.data;
+  const documentPage = loadDocuments && !consulta.isFetching ? lista?.documentPage : undefined;
+  const ids = useCatalogDocuments(scopeKey, documentPage, consulta.dataUpdatedAt,
+    (documentPage, signal) => actualizacion.read(signal, () => loadDocuments!(filtros, documentPage, signal)));
+  const accesoDenegado = accesoRevocado || ids.denied;
+  const pagina = accesoDenegado ? undefined : lista;
+
   const nuevasFuentes = pagina?.sources;
   useEffect(() => {
     if (accesoDenegado || consulta.isError) setUltimaListaFuentes([]);
@@ -199,7 +208,7 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
     filtros.web === "in_web" && filtros.page === 1 &&
     pagina?.page === 1 && pagina.total === 0 && pagina.sag.state === "unavailable"
     && pagina.sources.some(fuente => todas || filtros.sourceIds?.includes(fuente.sourceId));
-  const avisoActualizacion = catalogRefreshMessages[actualizacion.state];
+  const avisoActualizacion = catalogRefreshMessages[accesoDenegado ? "denied" : actualizacion.state];
 
   function vigilarAcceso<T>(cargar?: (id: string, signal: AbortSignal) => Promise<T>) {
     return !refreshService || !cargar ? cargar :
@@ -369,7 +378,9 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
                   const abierto = detalleAbierto === cliente.id;
                   const panelId = `${id}-detalle`;
                   return (
-                    <CustomerRows key={cliente.id} cliente={cliente} abierto={abierto} panelId={panelId}
+                    <CustomerRows key={cliente.id} cliente={cliente}
+                      displayDocument={ids.documents?.get(cliente.id) ?? cliente.displayDocument ?? (ids.pending ? "Consultando…" : null)}
+                      abierto={abierto} panelId={panelId}
                       onToggle={() => setDetalleAbierto(abierto ? null : cliente.id)} scopeKey={scopeKey}
                       loadDetail={detalleVigilado} indicadores={indicadoresVigilados} canCreateChecklist={canCreateChecklist} />
                   );
@@ -384,8 +395,9 @@ function CatalogoClientesContenido({ scopeKey, load, loadDetail, indicadores, re
   );
 }
 
-function CustomerRows({ cliente, abierto, panelId, onToggle, scopeKey, loadDetail, indicadores, canCreateChecklist }: {
+function CustomerRows({ cliente, displayDocument, abierto, panelId, onToggle, scopeKey, loadDetail, indicadores, canCreateChecklist }: {
   cliente: ResumenCatalogoCliente;
+  displayDocument?: string | null;
   abierto: boolean;
   panelId: string;
   onToggle: () => void;
@@ -397,7 +409,7 @@ function CustomerRows({ cliente, abierto, panelId, onToggle, scopeKey, loadDetai
   return (
     <>
       <tr>
-        <td>{cliente.displayDocument ?? "No disponible"}</td>
+        <td>{displayDocument ?? "No disponible"}</td>
         <th scope="row">{cliente.name}</th>
         <td>{ESTADO[cliente.state]}{cliente.stateVaries && <small> · Varía por fuente</small>}</td>
         <td>{SAG_WEB[cliente.web]}{cliente.requiresReconciliation && <small> · Requiere conciliación</small>}</td>

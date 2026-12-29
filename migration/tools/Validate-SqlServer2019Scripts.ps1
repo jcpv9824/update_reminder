@@ -98,6 +98,7 @@ $expected = @(
   '088_checklist_template_environment.sql',
   '089_checklist_optional_environment.sql',
   '093_bi_dashboard_types.sql',
+  '094_catalog_erp_identity_index.sql',
   'qa_checklists_rollback_smoke.sql'
 )
 
@@ -242,6 +243,40 @@ foreach ($name in $expected) {
   }
 
   if ($parseErrors.Count -eq 0) {
+    if ($name -ceq '094_catalog_erp_identity_index.sql') {
+      # The renderer checks both manifest entries and the exact original and
+      # rewritten dispatch hashes. Parse the actual generated batches offline.
+      $renderer=Join-Path $PSScriptRoot 'Render-CatalogErpIdentityMaintenance.ps1'
+      $rewrite=[IO.File]::ReadAllText($path)
+      $baseline=[IO.File]::ReadAllText((Join-Path $resolvedSqlDirectory '065_catalog_erp_owner_publisher.sql'))
+      $literal="N'((?:[^']|'')*)';"
+      $dispatch=[regex]::Match($baseline,'EXEC sys\.sp_executesql '+$literal).Groups[1].Value.Replace("''","'")
+      $parts=@{}
+      foreach ($field in @('helperSql','oldMatch','newMatch','oldSeal','newSeal')) {
+        $parts[$field]=[regex]::Match($rewrite,'DECLARE @'+$field+' nvarchar\(max\)='+$literal).Groups[1].Value.Replace("''","'")
+        if (!$parts[$field]) { throw "Missing SQL fragment $field in $name" }
+      }
+      $batches=@{
+        indexed_dispatch=$dispatch.Replace($parts.oldMatch,$parts.newMatch).Replace($parts.oldSeal,$parts.newSeal)
+        helper=$parts.helperSql
+      }
+      foreach ($environment in @('qa','production')) {
+        foreach ($action in @('Status','Backfill','Rollback')) {
+          $batch=& $renderer -Environment $environment -Action $action -SqlDirectory $resolvedSqlDirectory
+          if ($batch -isnot [string]) { throw "Invalid ERP maintenance batch $environment/$action" }
+          $batches["$environment/$action"]=$batch
+        }
+      }
+      foreach ($entry in $batches.GetEnumerator()) {
+        $reader=[IO.StringReader]::new($entry.Value)
+        try {
+          $moduleErrors=$null
+          $null=$parser.Parse($reader,[ref]$moduleErrors)
+        } finally { $reader.Dispose() }
+        if ($moduleErrors.Count) { throw "Invalid ERP SQL $($entry.Key): $($moduleErrors[0].Message)" }
+      }
+      Write-Host 'PASS ERP dispatch, helper and QA/production maintenance batches' -ForegroundColor Green
+    }
     if ($name -ceq '084_catalog_sag_target_exact_domain.sql') {
       $rewrite=[System.IO.File]::ReadAllText($path)
       $anchor=[regex]::Match($rewrite,"DECLARE @anchor084 nvarchar\(256\)=N'((?:[^']|'')*)';")

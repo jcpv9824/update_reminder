@@ -1,3 +1,4 @@
+import { CatalogDocumentPageChanged, documentPageKey, pageChanged, parseDocumentPage, sameSources } from "./catalogDocumentPage";
 import type { HttpRequest, HttpResponseInit } from "@azure/functions";
 import { CatalogDirectoryError, type CatalogDirectoryQuery } from "./catalogCustomerDirectory";
 import { parseCatalogDirectoryQuery } from "./catalogDirectoryHttp";
@@ -27,6 +28,7 @@ export type CatalogObservedInventoryV2Item = Readonly<{
   licenses?: readonly string[];
 }>;
 export type CatalogObservedInventoryV2Result = Readonly<{
+  revisionStamp?: string;
   state: "verified" | "partial" | "unavailable";
   total: number;
   items: readonly CatalogObservedInventoryV2Item[];
@@ -69,21 +71,26 @@ export function createCatalogObservedInventoryV2Http(deps: {
   authorize(request: HttpRequest, view: CatalogMasterView): Promise<Access>;
   readSources(actorId: string): Promise<ReadonlySet<string>>;
   read(args: CatalogObservedInventoryV2Query): Promise<CatalogObservedInventoryV2Result>;
-  readDocuments?(args: CatalogObservedInventoryV2Query, customerIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  readRevision?(actorId: string, allowedSourceIds: ReadonlySet<string>): Promise<string>;
+  readDocuments?(args: CatalogObservedInventoryV2Query, customerIds: readonly string[], revisionStamp?: string): Promise<ReadonlyMap<string, string>>;
 }) {
   return async (request: HttpRequest, view: CatalogMasterView): Promise<HttpResponseInit> => {
     try {
       const auth = await deps.authorize(request, view);
       if ("status" in auth) return respond(auth.status, { error: auth.status === 401 ? "No autenticado." : "No tiene permisos." });
-      const filters = parse(request.query, view);
+      const params = new URLSearchParams(request.query);
+      const mode = parseDocumentPage(params);
+      const filters = parse(params, view);
       const allowedSourceIds = await deps.readSources(auth.actorId);
       if (filters.sourceIds?.some(id => !allowedSourceIds.has(id))) return invalid();
       const args = { ...filters, view, actorId: auth.actorId, allowedSourceIds };
+      if (mode && mode !== "deferred" && !auth.canReadCustomerDocuments) return respond(403, { error: "No tiene permisos." });
       const result = await deps.read(args);
       const customers = view === "licenses" && filters.tab === "available" ? [] :
         [...new Set(result.items.flatMap(row => row.customerId ? [row.customerId] : []))];
       let documents: ReadonlyMap<string, string> | undefined;
-      if (auth.canReadCustomerDocuments === true && customers.length && deps.readDocuments) {
+      const canEnrich = auth.canReadCustomerDocuments === true && customers.length > 0 && !!deps.readDocuments;
+      if (!mode && canEnrich && deps.readDocuments) {
         // Document enrichment fails closed without discarding the authorized inventory rows.
         try { documents = await deps.readDocuments(args, customers); } catch { /* no source or driver details */ }
       }
@@ -96,9 +103,28 @@ export function createCatalogObservedInventoryV2Http(deps: {
         : { id: row.id, customerId: row.customerId, customerName: row.customerName,
           displayDocument: row.customerId ? documents?.get(row.customerId) ?? null : null,
           ...(filters.tab === "customers" ? { licenses: row.licenses } : {}) });
-      return respond(200, { items, total: result.total, state: result.state, page: filters.page, pageSize: filters.pageSize,
-        ...(result.sources ? { sources: result.sources.map(({ id, label }) => ({ id, label })) } : {}) });
+      const page = { items, total: result.total, state: result.state, page: filters.page, pageSize: filters.pageSize,
+        ...(result.sources ? { sources: result.sources.map(({ id, label }) => ({ id, label })) } : {}) };
+      if (!mode || (mode === "deferred" && !canEnrich)) return respond(200, page);
+      const documentPage = documentPageKey(auth.actorId, allowedSourceIds, { view, ...filters }, result.revisionStamp, page);
+      if (mode === "deferred") return respond(200, { ...page, documentPage });
+      if (mode !== documentPage || !canEnrich || !deps.readDocuments) throw new CatalogDocumentPageChanged();
+
+      const resolved = await deps.readDocuments(args, customers, result.revisionStamp);
+      const current = await deps.authorize(request, view);
+      if ("status" in current || auth.actorId !== current.actorId || !current.canReadCustomerDocuments) {
+        return respond(403, { error: "No tiene permisos." });
+      }
+      if (!sameSources(allowedSourceIds, await deps.readSources(auth.actorId)) ||
+        (deps.readRevision && result.revisionStamp !== await deps.readRevision(auth.actorId, allowedSourceIds))) {
+        throw new CatalogDocumentPageChanged();
+      }
+      return respond(200, { documentPage, documents: customers.flatMap(customerId => {
+        const displayDocument = resolved.get(customerId);
+        return displayDocument ? [{ customerId, displayDocument }] : [];
+      }) });
     } catch (error) {
+      if (error instanceof CatalogDocumentPageChanged) return respond(409, pageChanged);
       if (error instanceof CatalogDirectoryError && error.code === "invalid_filter") {
         return respond(400, { error: "Consulta de inventario inválida." });
       }

@@ -1,5 +1,6 @@
 import { app } from "@azure/functions";
 import { requireUser, loadUserProfile } from "../lib/auth";
+import { readCatalogDisplayRevision } from "../lib/catalogDisplayRevisionSqlRepository";
 import { createCatalogDirectoryHttp } from "../lib/catalogDirectoryHttp";
 import { readAuthorizedCatalogSourceIds } from "../lib/catalogSourceAccessSqlRepository";
 import { readSqlCatalogCustomerSnapshots } from "../lib/catalogCustomerSnapshotsSqlRepository";
@@ -32,7 +33,11 @@ function matchKeyVersion(): number {
   return value;
 }
 
+const readRevision = (actorId: string, allowedSourceIds: ReadonlySet<string>) =>
+  readCatalogDisplayRevision({ actorId, allowedSourceIds, environment: environment(), matchKeyVersion: matchKeyVersion() });
+
 const directory = createCatalogDirectoryHttp({
+  readRevision,
   enabled: catalogClientsReadEnabled,
   includeSagDirectory: catalogDirectoryV2Enabled,
   authorize: async request => {
@@ -47,7 +52,8 @@ const directory = createCatalogDirectoryHttp({
     }
   },
   readAllowedSourceIds: actorId => readAuthorizedCatalogSourceIds({ actorId, environment: environment() }),
-  readDisplayDocuments: (input, sourceIds) => addCatalogCustomerDocuments(input, environment(), matchKeyVersion(), sourceIds),
+  readDisplayDocuments: (input, sourceIds, actorId) =>
+    addCatalogCustomerDocuments(input, environment(), matchKeyVersion(), sourceIds, undefined, actorId),
   readPublishedDirectory: (allowedSourceIds, actorId) => readSqlCatalogCustomerSnapshots({
     allowedSourceIds,
     ...(catalogDirectoryV2Enabled() ? { actorId, includeSagDirectory: true, displayOnly: true } : {}),
@@ -131,11 +137,12 @@ const standalone = createCatalogMasterInventoryHttp({
     { ...query, environment: environment(), matchKeyVersion: matchKeyVersion() }),
 });
 const standaloneV2 = createCatalogObservedInventoryV2Http({
+  readRevision,
   authorize: authorizeInventory,
   readSources: readInventorySources,
   read: query => readSqlCatalogObservedInventoryV2({ ...query, environment: environment(), matchKeyVersion: matchKeyVersion() }),
-  readDocuments: (query, ids) => readCatalogObservedInventoryDocuments(
-    { ...query, environment: environment(), matchKeyVersion: matchKeyVersion() }, ids),
+  readDocuments: (query, ids, revisionStamp) => readCatalogObservedInventoryDocuments(
+    { ...query, revisionStamp, environment: environment(), matchKeyVersion: matchKeyVersion() }, ids),
 });
 for (const view of ["domains", "databases", "licenses"] as const) {
   app.http(`catalogMasterInventory_${view}`, {

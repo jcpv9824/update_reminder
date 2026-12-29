@@ -62,6 +62,17 @@ describe("authenticated customer document projection", () => {
     expect(JSON.stringify(result)).not.toContain("REASSIGNED");
   });
 
+  it("never shares cached documents across actors or sealed revisions", async () => {
+    const read = vi.fn(async () => [{ sourceRecordId: 1, documentNumber: "007001" }]);
+    const enrich = createCatalogCustomerDocumentDisplay({ bindings: async () => [binding(erp, "erp-customers")],
+      secret: async () => key.toString("hex"), read, now: Date.now });
+    const first = { ...fixture(), revisionStamp: "first" };
+    await enrich(first, "qa", 1, [erp], conf, "actor-a");
+    await enrich(first, "qa", 1, [erp], conf, "actor-b");
+    await enrich({ ...first, revisionStamp: "second" }, "qa", 1, [erp], conf, "actor-a");
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it("deduplicates in-flight reads without keeping a cache across binding/profile versions", async () => {
     let version="0000000000000001";
     const read=vi.fn(async () => [{sourceRecordId:1,documentNumber:"007001"}]);

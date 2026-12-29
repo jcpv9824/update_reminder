@@ -30,10 +30,10 @@ const io: Io = { bindings: readSqlCatalogSourceBindings, secret: getSecret, now:
 export function createCatalogCustomerDocumentDisplay(deps: Io = io) {
   const cache = new Map<string, { expires: number; result: Promise<DocumentRows | null> }>();
   let reads = 0;
-  function load(binding: SqlCatalogSourceBinding, pin: MatchKeyPin): Promise<DocumentRows | null> {
+  function load(binding: SqlCatalogSourceBinding, pin: MatchKeyPin, actorId: string | undefined, revisionStamp: string | undefined): Promise<DocumentRows | null> {
     const now = deps.now();
     for (const [key, entry] of cache) if (entry.expires <= now) cache.delete(key);
-    const key = JSON.stringify([binding.environment, binding.id, binding.role, binding.bindingVersion, binding.profileRevision,
+    const key = JSON.stringify([actorId, revisionStamp, binding.environment, binding.id, binding.role, binding.bindingVersion, binding.profileRevision,
       pin.name, pin.version, pin.keyVersion]);
     const existing = cache.get(key);
     if (existing) return existing.result;
@@ -77,7 +77,7 @@ export function createCatalogCustomerDocumentDisplay(deps: Io = io) {
   }
 
   return async (input: CatalogDirectoryInput, environment: CatalogEnvironment, keyVersion: number,
-    requestedSourceIds?: readonly string[], values: NodeJS.ProcessEnv = process.env): Promise<CatalogDirectoryInput> => {
+    requestedSourceIds?: readonly string[], values: NodeJS.ProcessEnv = process.env, actorId?: string): Promise<CatalogDirectoryInput> => {
     const result = { ...input, showDocuments: true };
     const selected = requestedSourceIds ? new Set(requestedSourceIds) : input.allowedSourceIds;
     const erp = new Set(input.erp.filter(source => source.state === "verified" && input.allowedSourceIds.has(source.sourceId) &&
@@ -99,7 +99,7 @@ export function createCatalogCustomerDocumentDisplay(deps: Io = io) {
          (b.role === "sag-admin" && b.contractVersion === "sag_admin_v2" && sag.has(b.id.toLowerCase()))));
       if (new Set(approved.map(b => b.id.toLowerCase())).size !== approved.length) return { ...result, partial: true };
       const observations = new Map(await Promise.all(approved.map(async b =>
-        [b.id.toLowerCase(), await load(b, { name, version, keyVersion })] as const)));
+        [b.id.toLowerCase(), await load(b, { name, version, keyVersion }, actorId, input.revisionStamp)] as const)));
       let missing = observations.size !== erp.size + sag.size || [...observations.values()].some(x => x === null);
       const documentFor = (sourceId: string, recordId: number, token: string | undefined) => {
         if (!token || !/^hmac:[a-f0-9]{64}$/.test(token)) return null;

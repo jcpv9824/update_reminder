@@ -1,3 +1,4 @@
+import { catalogDisplayRevisionSql, displayRevisionStamp } from "./catalogDisplayRevisionSqlRepository";
 import sql from "mssql";
 import { CatalogDirectoryError } from "./catalogCustomerDirectory";
 import { catalogLicenseDisplayNames } from "./catalogLicenseDisplayNames";
@@ -155,7 +156,8 @@ WHERE @search IS NULL OR CHARINDEX(@search COLLATE Latin1_General_100_CI_AI,
   OR CHARINDEX(@search COLLATE Latin1_General_100_CI_AI,q.customerId COLLATE Latin1_General_100_CI_AI)>0
   OR CHARINDEX(@search COLLATE Latin1_General_100_CI_AI,q.name COLLATE Latin1_General_100_CI_AI)>0
   OR CHARINDEX(@search COLLATE Latin1_General_100_CI_AI,q.detail COLLATE Latin1_General_100_CI_AI)>0;
-SELECT @displayState AS state,(SELECT COUNT(*) FROM @pageRows) AS total;
+SELECT @displayState AS state,(SELECT COUNT(*) FROM @pageRows) AS total,
+  ${catalogDisplayRevisionSql} AS revisionStamp;
 SELECT q.id,q.customerId,q.customerName,q.name,q.environment,q.detail,q.code,q.licenseList
 FROM @pageRows r JOIN @displayItems q ON q.id=r.id
 WHERE r.position>@skip AND r.position<=@skip+@take ORDER BY r.position;
@@ -165,7 +167,7 @@ SELECT source_id AS id,label FROM @observedAllowed ORDER BY label,source_id;
 function rejectResponse(): never { throw new Error("catalog_observed_inventory_v2_result_invalid"); }
 
 export function mapCatalogObservedInventoryV2Result(scope: Pick<Scope, "view" | "tab" | "pageSize">,
-  summary: readonly { state: CatalogObservedInventoryV2Result["state"]; total: number }[],
+  summary: readonly { state: CatalogObservedInventoryV2Result["state"]; total: number; revisionStamp?: string }[],
   rows: readonly SqlItem[], sources: readonly { id: string; label: string }[]): CatalogObservedInventoryV2Result {
   const head = summary[0];
   if (summary.length !== 1 || !head || !["verified", "partial", "unavailable"].includes(head.state) ||
@@ -199,7 +201,9 @@ export function mapCatalogObservedInventoryV2Result(scope: Pick<Scope, "view" | 
     }
     return { ...customer, licenses: licenses.map(code => knownCode(code) ? moduleNames[code] : rejectResponse()) };
   });
-  return { state: head.state, total: head.total, items, sources: sources.map(({ id, label: name }) => ({ id, label: name })) };
+  return { state: head.state, total: head.total, items,
+    ...(head.revisionStamp !== undefined ? { revisionStamp: displayRevisionStamp(head.revisionStamp) } : {}),
+    sources: sources.map(({ id, label: name }) => ({ id, label: name })) };
 }
 
 export async function readSqlCatalogObservedInventoryV2(scope: Scope): Promise<CatalogObservedInventoryV2Result> {
@@ -235,5 +239,7 @@ export async function readSqlCatalogObservedInventoryV2(scope: Scope): Promise<C
     .query(readCatalogObservedInventoryV2Sql));
   if (!Array.isArray(result.recordsets) || result.recordsets.length !== 3 ||
       !result.recordsets.every(recordset => Array.isArray(recordset))) return rejectResponse();
-  return mapCatalogObservedInventoryV2Result(scope, result.recordsets[0], result.recordsets[1], result.recordsets[2]);
+  const page = mapCatalogObservedInventoryV2Result(scope, result.recordsets[0], result.recordsets[1], result.recordsets[2]);
+  if (!page.revisionStamp) return rejectResponse();
+  return page;
 }

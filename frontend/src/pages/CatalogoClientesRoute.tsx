@@ -14,7 +14,7 @@ import CatalogoClientesPage, {
 } from "./CatalogoClientesPage";
 import ClientesPage from "./ClientesPage";
 
-export function catalogCustomersPath(query: CatalogoClientesQuery, directoryV2 = false): string {
+export function catalogCustomersPath(query: CatalogoClientesQuery, directoryV2 = false, documentPage = "deferred"): string {
   const params = new URLSearchParams({
     state: query.state,
     web: query.web,
@@ -22,6 +22,7 @@ export function catalogCustomersPath(query: CatalogoClientesQuery, directoryV2 =
     pageSize: String(query.pageSize),
   });
   if (query.search && !directoryV2) params.set("search", query.search);
+  if (directoryV2 && !query.search) params.set("documents", documentPage);
   for (const id of new Set(query.sourceIds)) params.append("sourceId", id);
   return `/catalog/customers${directoryV2 && query.search ? "/search" : ""}?${params}`;
 }
@@ -32,9 +33,9 @@ function loadCustomers(query: CatalogoClientesQuery, signal: AbortSignal, direct
   return api.get<CatalogoClientesResponse>(path, { signal });
 }
 
-async function loadDetail(id: string, signal: AbortSignal): Promise<ResumenCatalogoCliente | null> {
+async function loadDetail(id: string, signal: AbortSignal, directoryV2: boolean): Promise<ResumenCatalogoCliente | null> {
   try {
-    return await api.get<ResumenCatalogoCliente>(`/catalog/customers/${encodeURIComponent(id)}`, { signal });
+    return await api.get<ResumenCatalogoCliente>(`/catalog/customers/${encodeURIComponent(id)}${directoryV2 ? "?documents=deferred" : ""}`, { signal });
   } catch (error) {
     if ((error as ApiError | undefined)?.status === 404) return null;
     throw error;
@@ -66,7 +67,9 @@ export default function CatalogoClientesRoute() {
     key={scope}
     scopeKey={scope}
     load={(query, signal) => loadCustomers(query, signal, directorioV2)}
-    loadDetail={loadDetail}
+    loadDocuments={(query, documentPage, signal) =>
+      api.get(catalogCustomersPath(query, directorioV2, documentPage), { signal })}
+    loadDetail={(id, signal) => loadDetail(id, signal, directorioV2)}
     indicadores={indicadores}
     canCreateChecklist={hasPermissionForRoleIds(auth.usuario.roles, "implementation.checklists.view", roles) &&
       hasPermissionForRoleIds(auth.usuario.roles, "implementation.checklists.create", roles)}

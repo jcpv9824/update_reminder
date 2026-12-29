@@ -1,3 +1,4 @@
+import { useCatalogDocuments, type CatalogDocumentResponse } from "../hooks/useCatalogDocuments";
 import { catalogRecovery } from "../hooks/catalogRecovery";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -15,6 +16,7 @@ type Ambiente = keyof typeof AMBIENTES;
 type Vista = "domains" | "databases" | "licenses";
 type Fuente = { id: string; label: string };
 type Pagina<T> = {
+  documentPage?: string;
   items: readonly T[];
   state: "verified" | "partial" | "unavailable";
   page: number;
@@ -22,7 +24,7 @@ type Pagina<T> = {
   total: number;
   sources?: readonly Fuente[];
 };
-type RegistroCliente = { id: string; displayDocument?: string | null; customerName: string };
+type RegistroCliente = { id: string; customerId: string; displayDocument?: string | null; customerName: string };
 type Entidad = RegistroCliente & { name: string; environment: Ambiente; detail?: string };
 type Licencia = { id: string; code: string; name: string };
 type LicenciasCliente = RegistroCliente & { licenses: string[] };
@@ -43,15 +45,20 @@ function usePagina<T>(alcance: string, vista: Vista, pagina: number, parametros:
   }
   for (const fuente of fuentes ?? []) query.append("sourceId", fuente);
   const url = `/catalog/inventory/${vista}?${query}`;
-  return useQuery({
+  const activa = habilitada && fuentes?.length !== 0;
+  const consulta = useQuery({
     queryKey: ["catalogo-inventario-observado-v2", alcance, url],
-    queryFn: ({ signal }) => api.get<Pagina<T>>(url, { signal }),
-    enabled: habilitada && fuentes?.length !== 0,
+    queryFn: ({ signal }) => api.get<Pagina<T>>(`${url}&documents=deferred`, { signal }),
+    enabled: activa,
     refetchInterval: ({ state }) => catalogRecovery(state.status, state.dataUpdateCount,
       state.data?.state === "partial" || state.data?.state === "unavailable", state.data?.total),
     retry: false,
     gcTime: 0,
   });
+  const documentPage = activa && consulta.isSuccess && !consulta.isFetching ? consulta.data.documentPage : undefined;
+  const ids = useCatalogDocuments(alcance, documentPage, consulta.dataUpdatedAt,
+    (key, signal) => api.get<CatalogDocumentResponse>(`${url}&documents=${key}`, { signal }));
+  return { ...consulta, isError: consulta.isError || ids.denied, ids };
 }
 
 function Encabezado({ titulo, actualizar, ocupado }: { titulo: string; actualizar: () => void; ocupado: boolean }) {
@@ -67,7 +74,9 @@ function Encabezado({ titulo, actualizar, ocupado }: { titulo: string; actualiza
 }
 
 function Resultados<T>({ consulta, onPagina, sinFuentes, children }: {
-  consulta: UseQueryResult<Pagina<T>>;
+  consulta: Pick<UseQueryResult<Pagina<T>>, "isError" | "isPending" | "isFetching" | "fetchStatus" | "data"> & {
+    ids: ReturnType<typeof useCatalogDocuments>;
+  };
   onPagina: (page: number) => void;
   sinFuentes?: boolean;
   children: (pagina: Pagina<T>) => ReactNode;
@@ -76,11 +85,18 @@ function Resultados<T>({ consulta, onPagina, sinFuentes, children }: {
   if (consulta.isError || consulta.fetchStatus === "paused") {
     return <p className="alerta alerta-error" role="alert">No se pudo consultar el catálogo.</p>;
   }
-  if (consulta.isPending || consulta.isFetching) return <p className="cargando" role="status">Consultando catálogo…</p>;
+  if (!consulta.data || consulta.isPending || consulta.isFetching) return <p className="cargando" role="status">Consultando catálogo…</p>;
   if (consulta.data.state === "unavailable") {
     return <p className="alerta alerta-info" role="alert">El catálogo no está disponible o todavía no se ha verificado.</p>;
   }
-  const pagina = consulta.data;
+  const pagina = consulta.data.documentPage ? {
+    ...consulta.data,
+    items: consulta.data.items.map(row => {
+      if (!row || typeof row !== "object" || !("customerId" in row) || typeof row.customerId !== "string") return row;
+      const displayDocument = consulta.ids.documents?.get(row.customerId) ?? (consulta.ids.pending ? "Consultando…" : null);
+      return { ...row, displayDocument };
+    }),
+  } : consulta.data;
   return (
     <>
       {pagina.state === "partial" && (

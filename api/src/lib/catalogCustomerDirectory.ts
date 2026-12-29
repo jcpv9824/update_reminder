@@ -46,6 +46,8 @@ export interface CatalogSagRevision {
 }
 
 export interface CatalogDirectoryInput {
+  /** Internal fingerprint of the sealed revisions used by the display graph. */
+  revisionStamp?: string;
   erp: readonly CatalogErpRevision[];
   sag: CatalogSagRevision;
   allowedSourceIds: ReadonlySet<string>;
@@ -155,7 +157,7 @@ function memberState(source: CatalogErpRevision, code: string | null): CatalogCu
 }
 
 function buildCatalogCustomerDirectoryPage(input: CatalogDirectoryInput, query: CatalogDirectoryQuery, targetId?: string,
-  accept?: (item: CatalogCustomerSummary) => boolean): CatalogDirectoryPage {
+  accept?: (item: CatalogCustomerSummary) => boolean, allNames = false): CatalogDirectoryPage {
   const permitted = input.erp.filter(source => input.allowedSourceIds.has(source.sourceId));
   const bySourceId = new Map<string, CatalogErpRevision>();
   for (const source of permitted) {
@@ -291,7 +293,7 @@ function buildCatalogCustomerDirectoryPage(input: CatalogDirectoryInput, query: 
   }
   const eligible = accept ? items.filter(accept) : items;
   eligible.sort((a, b) => compareLabel(a.name, b.name) || compareOrdinal(a.id, b.id));
-  return { items: eligible.slice((page - 1) * pageSize, page * pageSize),
+  return { items: allNames ? eligible : eligible.slice((page - 1) * pageSize, page * pageSize),
     sources: permitted.map(publicSource).sort((a, b) => compareLabel(a.label, b.label) || compareOrdinal(a.sourceId, b.sourceId)),
     sag: { state: input.sag.state, verifiedAt: input.sag.verifiedAt },
     partial: input.partial === true || incompleteErp || input.sag.state !== "verified", total: eligible.length, page, pageSize };
@@ -299,6 +301,13 @@ function buildCatalogCustomerDirectoryPage(input: CatalogDirectoryInput, query: 
 
 export function buildCatalogCustomerDirectory(input: CatalogDirectoryInput, query: CatalogDirectoryQuery = {}): CatalogDirectoryPage {
   return buildCatalogCustomerDirectoryPage(input, query);
+}
+
+/** Internal projection for the checklist cache, before search and pagination. */
+export function projectChecklistErpNames(input: CatalogDirectoryInput): { id: string; name: string }[] {
+  const { items } = buildCatalogCustomerDirectoryPage(input, { state: "all", web: "all" },
+    undefined, undefined, true);
+  return items.map(({ id, name }) => ({ id, name }));
 }
 
 /** Workflow-specific narrowing is applied before pagination, without adding trusted options to HTTP queries. */

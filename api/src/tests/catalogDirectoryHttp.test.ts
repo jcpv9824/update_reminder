@@ -37,6 +37,42 @@ function dependencies() {
 }
 
 describe("catalog directory HTTP contract", () => {
+  it("serves a page before documents and rechecks access after a slow lookup", async () => {
+    const deps = dependencies();
+    const readDisplayDocuments = vi.fn(async (input: CatalogDirectoryInput) => ({
+      ...input, showDocuments: true, erp: input.erp.map(source => ({
+        ...source, customers: source.customers.map(row => ({ ...row, displayDocument: "00071-6" })),
+      })),
+    }));
+    const handle = createCatalogDirectoryHttp({ ...deps, includeSagDirectory: () => true, readDisplayDocuments });
+    const first = await handle(request("pageSize=1&documents=deferred"), "list");
+    const { documentPage } = first.jsonBody as { documentPage: string };
+    expect(documentPage).toMatch(/^[0-9a-f]{64}$/);
+    expect(first.jsonBody).toMatchObject({ items: [{ id: visibleCustomer, name: "Cliente de ejemplo" }] });
+    expect(readDisplayDocuments).not.toHaveBeenCalled();
+    const lookup = () => handle(request("pageSize=1&documents=" + documentPage), "list");
+    expect((await lookup()).jsonBody).toEqual({ documentPage, documents: [{ customerId: visibleCustomer, displayDocument: "00071-6" }] });
+    expect(readDisplayDocuments.mock.calls[0][0].erp.map(source => source.sourceId)).toEqual([visibleSource]);
+    expect((await handle(request("page=2&pageSize=1&documents=" + documentPage), "list")).status).toBe(409);
+    deps.authorize.mockResolvedValueOnce({ actorId: "other-actor" });
+    expect((await lookup()).status).toBe(409);
+    expect(readDisplayDocuments).toHaveBeenCalledOnce();
+    deps.readAllowedSourceIds.mockResolvedValueOnce(new Set([visibleSource])).mockResolvedValueOnce(new Set());
+    expect((await lookup()).status).toBe(409);
+  });
+
+  it("rejects the same page after a new sealed revision even when its names match", async () => {
+    const deps = dependencies();
+    deps.readPublishedDirectory.mockResolvedValue({ ...fixture, revisionStamp: "revision-A" });
+    const readDisplayDocuments = vi.fn();
+    const handle = createCatalogDirectoryHttp({ ...deps, includeSagDirectory: () => true, readDisplayDocuments });
+    const first = await handle(request("documents=deferred"), "list");
+    const { documentPage } = first.jsonBody as { documentPage: string };
+    deps.readPublishedDirectory.mockResolvedValue({ ...fixture, revisionStamp: "revision-B" });
+    expect((await handle(request("documents=" + documentPage), "list")).status).toBe(409);
+    expect(readDisplayDocuments).not.toHaveBeenCalled();
+  });
+
   it("defaults V2 reads to active/unverified with confirmed SAG presence", async () => {
     const deps = dependencies();
     const secondCustomer = { ...fixture.erp[0].customers[0], sourceCustomerId: "different",

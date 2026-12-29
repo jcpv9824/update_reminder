@@ -27,7 +27,31 @@ this.input("scenario",sql.VarChar(15),scenario);
 if(this.parameters.portalDisplayModules)this.parameters.portalDisplayModules.value='{"A":"Prueba"}';
 try{return await realQuery.call(this,init+isolated)}catch(e){console.log('sql',e.number,e.lineNumber,e.code);throw e}
 }
-if(!productionModel){
+if(process.argv.includes("--selector")){
+ // Perfil aislado. Solo se usan las tablas locales declaradas en continuidad.sql.
+ Object.assign(process.env,{PORTAL_SAG_ENVIRONMENT:"qa",PORTAL_CATALOG_MATCH_KEY_VERSION:"1",
+   PORTAL_CATALOG_CLIENTS_READ_ENABLED:"true"});
+ const picker=lib("checklistErpClients");
+ const actor={id:"fixture",canCreate:true};
+ const query=()=>picker.findChecklistErpClients(actor,{q:"pru"});
+ const measure=async label=>{
+   const start=performance.now();
+   const rows=await query();
+   assert.equal(rows.length,1);
+   assert.equal(rows[0].name,"Prueba");
+   console.log(label,"ms",Math.round(performance.now()-start));
+   return rows[0].id;
+ };
+ const id=await measure("selector sin cache");
+ assert.equal(await measure("selector con cache"),id);
+ assert.deepEqual(await picker.findChecklistErpClients(actor,{q:"ausente"}),[]);
+ scenario="revoked";
+ await assert.rejects(query,e=>e.status===403);
+ await assert.rejects(picker.resolveChecklistErpClient(actor,id,pool),e=>e.status===403);
+ scenario="normal";
+ console.log("selector: coincidencia, vacio autorizado y revocacion OK");
+}
+if(!productionModel && !process.argv.includes("--solo-publicado")){
 Object.assign(process.env,{PORTAL_SAG_ENVIRONMENT:"qa",SQL_DATABASE:"PortalSAGWeb-TEST",PORTAL_QA_LIVE_CLIENTS_ENABLED:"true",PORTAL_CATALOG_MATCH_KEY_SECRET_NAME:"fixture",PORTAL_CATALOG_MATCH_KEY_SECRET_VERSION:"a".repeat(32)});
 const allowed=scope.allowedSourceIds;
 const bindings=["erp-customers","sag-admin"].map((role,i)=>({id:"00000000-0000-4000-8000-00000000000"+(i+1),role,canReadCurrentProfile:true,state:"active",environment:"qa",contractVersion:i?"sag_admin_v2":"erp_v1",issuerScope:"CO:NIT"}));

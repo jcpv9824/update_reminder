@@ -1,4 +1,5 @@
 import { retainedQaCatalogPublicationSql } from "./catalogQaPublicationAgeSql";
+import { catalogDisplayRevisionSql, displayRevisionStamp } from "./catalogDisplayRevisionSqlRepository";
 import sql from "mssql";
 import { catalogDocumentNumberToken } from "./catalogCustomerRefresh";
 import {
@@ -76,6 +77,7 @@ export interface CatalogReconciledDirectoryProjection {
   rows: readonly CatalogReconciledDirectoryRow[];
   sagReady: boolean;
   partial: boolean;
+  revisionStamp?: string;
 }
 
 export interface CatalogSnapshotHeaderRow {
@@ -278,6 +280,7 @@ export function mapCatalogCustomerSnapshots(
     result.sagOnlyCustomers = [...orphanNames].map(([customerId, name]) => ({ customerId, name }));
     if (orphanDocuments.size) result.sagOnlyDocumentReferences = orphanDocuments;
     result.partial = reconciled.partial;
+    if (reconciled.revisionStamp) result.revisionStamp = reconciled.revisionStamp;
   }
   return result;
 }
@@ -405,7 +408,8 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
         ${scope.displayOnly && !transaction ? catalogDisplayIdentitySql : catalogConsultationIdentitySql}
         ${readSnapshots(true)}
         SELECT customer_id,customer_name AS display_name,source_record_id AS sag_record_id,sag_only FROM @observedIdentity;
-        SELECT @observedSagReady AS sag_ready,@observedPartial AS partial;
+        SELECT @observedSagReady AS sag_ready,@observedPartial AS partial
+          ${scope.displayOnly && !transaction ? `, ${catalogDisplayRevisionSql} AS revisionStamp` : ""};
       ` : scope.erpOnly ? catalogChecklistErpSnapshotsSql : readSnapshots(false));
       const expectsGraph = v2 && !erpAutocomplete;
       if (!Array.isArray(result.recordsets) || result.recordsets.length !== (expectsGraph ? 5 : erpAutocomplete ? 4 : 3) ||
@@ -430,10 +434,11 @@ export async function readSqlCatalogCustomerSnapshots(scope: CatalogCustomerSnap
         const extraSets = result.recordsets as unknown as unknown[][];
         const status = extraSets[4];
         if (status.length !== 1) fail();
-        const row = status[0] as { sag_ready?: unknown; partial?: unknown };
+        const row = status[0] as { sag_ready?: unknown; partial?: unknown; revisionStamp?: unknown };
         if (typeof row.sag_ready !== "boolean" || typeof row.partial !== "boolean") fail();
         reconciled = { rows: extraSets[3] as CatalogReconciledDirectoryRow[],
-          sagReady: row.sag_ready, partial: row.partial };
+          sagReady: row.sag_ready, partial: row.partial,
+          ...(scope.displayOnly && !transaction ? { revisionStamp: displayRevisionStamp(row.revisionStamp) } : {}) };
       }
       const projection = mapCatalogCustomerSnapshots(erpAutocomplete ? { ...scope, includeSagDirectory: false } : scope,
         headers, records, scopes, reconciled);

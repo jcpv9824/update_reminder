@@ -24,6 +24,25 @@ vi.mock("../lib/sqlTransaction", () => ({ runSqlTransaction: (work: (tx: unknown
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 describe("Selección de clientes ERP de Checklists", () => {
+  it("distingue falta de acceso, permiso de creación y búsqueda sin coincidencias, incluso tras revocar el acceso", async () => {
+    vi.stubEnv("PORTAL_SAG_ENVIRONMENT", "qa");
+    vi.stubEnv("PORTAL_CATALOG_MATCH_KEY_VERSION", "1");
+    vi.stubEnv("PORTAL_CATALOG_CLIENTS_READ_ENABLED", "true");
+    const actor = { id: "operator", canCreate: true };
+    const transaction = {} as Parameters<typeof resolveChecklistErpClient>[2];
+    const denied = { status: 403, error: "erp_source_forbidden" };
+    contracts.allowed.mockResolvedValue(catalog.allowedSourceIds);
+    contracts.read.mockResolvedValue(catalog);
+    await expect(findChecklistErpClients(actor, { q: "pol" })).resolves.toHaveLength(20);
+    await expect(findChecklistErpClients(actor, { q: "zzz" })).resolves.toEqual([]);
+    contracts.allowed.mockResolvedValue(new Set());
+    await expect(findChecklistErpClients(actor, { q: "pol" })).rejects.toMatchObject(denied);
+    await expect(resolveChecklistErpClient(actor, "opaque-id-zzz", transaction)).rejects.toMatchObject(denied);
+    expect(contracts.allowed).toHaveBeenLastCalledWith(transaction, { actorId: actor.id, environment: "qa" });
+    await expect(findChecklistErpClients({ ...actor, canCreate: false }, { q: "pol" })).rejects.toMatchObject({ status: 403, error: "forbidden" });
+    await expect(findChecklistErpClients({ ...actor, isSuperAdmin: true }, { q: "pol" })).rejects.toMatchObject({ status: 503, error: "erp_unavailable" });
+    expect(contracts.read).toHaveBeenCalledTimes(2);
+  });
   it("C1 busca y resuelve por la misma publicación ERP autorizada aunque SAG Admin no esté disponible", async () => {
     vi.stubEnv("PORTAL_SAG_ENVIRONMENT", "qa");
     vi.stubEnv("PORTAL_CATALOG_MATCH_KEY_VERSION", "1");
@@ -62,5 +81,21 @@ describe("Selección de clientes ERP de Checklists", () => {
     expect(selectChecklistErpClients(catalog, { clientId: "opaque-id-zzz" })).toEqual([
       { id: "opaque-id-zzz", name: "Comercial Pólux" },
     ]);
+  });
+  it("busca después de la fila 100, elige el nombre preferido autorizado y cambia de proyección al renovar la revisión", () => {
+    const document = { issuer: "CO", type: "NIT", number: "synthetic" };
+    const shared = { ...row("same", "Zeta Pública"), document };
+    const reusable = {
+      ...catalog, allowedSourceIds: new Set(["a", "b"]),
+      preferredSourceByCustomer: new Map([["same", "b"]]),
+      erp: [source("a", [...Array.from({ length: 110 }, (_, i) => row(String(i), "Alfa " + i)), shared]),
+        source("b", [{ ...shared, officialName: "Zeta Éxito" }]),
+        source("private", [{ ...shared, officialName: "Zeta Privada" }])],
+    };
+    const query = { search: "exi" };
+    expect(selectChecklistErpClients(reusable, query)).toEqual([{ id: "same", name: "Zeta Éxito" }]);
+    expect(selectChecklistErpClients(reusable, { search: "Zeta" })).toEqual([{ id: "same", name: "Zeta Éxito" }]);
+    expect(selectChecklistErpClients({ ...reusable, allowedSourceIds: new Set(["a"]) }, query)).toEqual([]);
+    expect(selectChecklistErpClients({ ...reusable, erp: [reusable.erp[0]] }, query)).toEqual([]);
   });
 });

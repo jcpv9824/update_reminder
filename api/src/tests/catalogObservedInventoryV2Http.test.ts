@@ -15,6 +15,26 @@ function fixture() {
 }
 
 describe("observed catalog v2 transport", () => {
+  it.each(["domains", "databases", "licenses"] as const)("defers %s documents until a matching authorized page is requested", async view => {
+    const h = fixture();
+    h.authorize.mockResolvedValue({ actorId: "fixture", canReadCustomerDocuments: true });
+    const readDocuments = vi.fn().mockResolvedValue(new Map([["customer", "00071-6"], ["other", "private"]]));
+    const handler = createCatalogObservedInventoryV2Http({ ...h, readDocuments });
+    const query = view === "licenses" ? "v=2&tab=customers" : "v=2";
+    const first = await handler(req(query + "&documents=deferred"), view);
+    const { documentPage } = first.jsonBody as { documentPage: string };
+    expect(documentPage).toMatch(/^[0-9a-f]{64}$/);
+    expect(first.jsonBody).toMatchObject({ items: [{ customerName: "Client", displayDocument: null }] });
+    expect(readDocuments).not.toHaveBeenCalled();
+    const lookup = () => handler(req(query + "&documents=" + documentPage), view);
+    expect((await lookup()).jsonBody).toEqual({ documentPage, documents: [{ customerId: "customer", displayDocument: "00071-6" }] });
+    expect((await handler(req(query + "&page=2&documents=" + documentPage), view)).status).toBe(409);
+    h.authorize.mockResolvedValue({ actorId: "fixture", canReadCustomerDocuments: false });
+    expect((await lookup()).status).toBe(403);
+    expect((await handler(req(query + "&documents=deferred"), view)).jsonBody).not.toHaveProperty("documentPage");
+    expect(readDocuments).toHaveBeenCalledOnce();
+  });
+
   it("leaves the license code and name intact and never looks up documents for the list of modules", async () => {
     const h = fixture();
     h.authorize.mockResolvedValue({ actorId: "fixture", canReadCustomerDocuments: true });

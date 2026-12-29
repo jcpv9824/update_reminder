@@ -114,6 +114,29 @@ describe("Vistas independientes del catálogo", () => {
     expect(get).toHaveBeenCalledWith("/catalog/inventory/licenses?page=1&pageSize=25", expect.anything());
   });
 
+  it.each(routes)("%s presenta las relaciones antes de resolver los documentos visibles", async (path, label, view, permission) => {
+    vi.stubEnv("VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED", "true");
+    vi.stubEnv("VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED", "true");
+    const documentPage = "c".repeat(64);
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    mockRequests(permission, request => {
+      const params = new URL(request, "https://portal.example.invalid").searchParams;
+      if (params.get("tab") === "available") return page("verified", [{ id: "license-D", code: "D", name: "Inventario" }]);
+      if (params.get("documents") === documentPage) return pending;
+      return { ...page("verified", [{ id: "row", name: "Entidad", customerId: "cliente", customerName: "Nombre autorizado",
+        environment: "test", licenses: ["Inventario"] }]), documentPage };
+    });
+    renderRoute(path);
+    if (view === "licenses") fireEvent.click(await screen.findByRole("tab", { name: "Licencias por cliente" }));
+    expect(await screen.findByText("Nombre autorizado")).toBeInTheDocument();
+    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining("documents=" + documentPage), { signal: expect.any(AbortSignal) }));
+    finish({ documentPage, documents: [{ customerId: "cliente", displayDocument: "00172-6" }] });
+    expect(await screen.findByText("00172-6")).toBeInTheDocument();
+    expect(screen.getByText("Nombre autorizado")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([routes[0], routes[1]])("%s consulta observaciones sin activar el inventario operativo ni encolar importaciones", async (path, label, view, permission, legacy) => {
     vi.stubEnv("VITE_PORTAL_CATALOG_READ_ENABLED", "false");
     vi.stubEnv("VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED", "true");
@@ -164,14 +187,14 @@ describe("Vistas independientes del catálogo", () => {
     expect(within(environment).getAllByRole("option").map(option => (option as HTMLOptionElement).value))
       .toEqual(["", "production", "test", "demo", "unknown"]);
     fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
-    await waitFor(() => expect(get).toHaveBeenCalledWith(`/catalog/inventory/${view}?page=2&pageSize=25&v=2`, expect.anything()));
+    await waitFor(() => expect(get).toHaveBeenCalledWith(`/catalog/inventory/${view}?page=2&pageSize=25&v=2&documents=deferred`, expect.anything()));
     const filtros = screen.getByRole("form", { name: "Filtros del inventario" });
     const search = within(filtros).getByRole("textbox");
     fireEvent.change(search, { target: { value: "  CLI-01 & A  " } });
     fireEvent.click(within(filtros).getByRole("button", { name: "Buscar" }));
     fireEvent.change(environment, { target: { value: "test" } });
     await waitFor(() => expect(get).toHaveBeenCalledWith(
-      `/catalog/inventory/${view}?page=1&pageSize=25&v=2&search=CLI-01+%26+A&environment=test`, expect.anything()));
+      `/catalog/inventory/${view}?page=1&pageSize=25&v=2&search=CLI-01+%26+A&environment=test&documents=deferred`, expect.anything()));
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -214,7 +237,7 @@ describe("Vistas independientes del catálogo", () => {
     expect(table).not.toHaveTextContent("CLI-01");
     expect(table).toHaveTextContent("Nombre oficial ERP");
     expect(table).not.toHaveTextContent("excluir");
-    expect(get).toHaveBeenCalledWith("/catalog/inventory/licenses?page=1&pageSize=25&v=2&tab=licenseCustomers&code=D&state=active&web=in_web", expect.anything());
+    expect(get).toHaveBeenCalledWith("/catalog/inventory/licenses?page=1&pageSize=25&v=2&tab=licenseCustomers&code=D&state=active&web=in_web&documents=deferred", expect.anything());
     fireEvent.change(within(detalle).getByRole("combobox", { name: "Estado del cliente" }), { target: { value: "inactive" } });
     fireEvent.change(within(detalle).getByRole("combobox", { name: "Presencia en SAG Web" }), { target: { value: "all" } });
     fireEvent.click(within(detalle).getByRole("button", { name: /Fuentes: Todas/ }));
@@ -223,7 +246,7 @@ describe("Vistas independientes del catálogo", () => {
     fireEvent.change(filtro, { target: { value: "CLI-01" } });
     fireEvent.click(within(detalle).getByRole("button", { name: "Buscar" }));
     await waitFor(() => expect(get).toHaveBeenCalledWith(
-      `/catalog/inventory/licenses?page=1&pageSize=25&v=2&tab=licenseCustomers&code=D&state=inactive&web=all&search=CLI-01&sourceId=${sourceA}`, expect.anything()));
+      `/catalog/inventory/licenses?page=1&pageSize=25&v=2&tab=licenseCustomers&code=D&state=inactive&web=all&search=CLI-01&sourceId=${sourceA}&documents=deferred`, expect.anything()));
     if (!within(detalle).queryByRole("checkbox", { name: "ERP Colombia" })) {
       fireEvent.click(within(detalle).getByRole("button", { name: /Fuentes: ERP Colombia/ }));
     }
@@ -238,7 +261,7 @@ describe("Vistas independientes del catálogo", () => {
     fireEvent.keyDown(screen.getByRole("tab", { name: "Licencias disponibles" }), { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "Licencias por cliente" })).toHaveFocus();
     const clientes = await screen.findByRole("table", { name: "Licencias por cliente" });
-    expect(get).toHaveBeenCalledWith("/catalog/inventory/licenses?page=1&pageSize=25&v=2&tab=customers&state=all&web=all", expect.anything());
+    expect(get).toHaveBeenCalledWith("/catalog/inventory/licenses?page=1&pageSize=25&v=2&tab=customers&state=all&web=all&documents=deferred", expect.anything());
     expect(clientes).toHaveTextContent("00071-6");
     expect(clientes).not.toHaveTextContent("CLI-01");
     expect(clientes).toHaveTextContent("Nombre oficial ERP");

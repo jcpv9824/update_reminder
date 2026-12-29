@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
 import { ErpClientCombobox } from "../queHayDeNuevo/componentes/ErpClientCombobox";
-import { checklistsApi } from "./api";
+import { checklistMessage, checklistsApi } from "./api";
 import { ErrorNotice, Loading, useTemplateKeys } from "./components";
 import { implementationPath } from "./ImplementationChecklistsRoutes";
 import { checklistDate, environmentNames, updateDefaultChecklistList } from "./ChecklistsPage";
@@ -46,7 +46,7 @@ export default function NewChecklistPage() {
   return <><nav className="checklists-migas" aria-label="Migas de pan">Implementación › <Link to={implementationPath}>Checklists</Link> › Nuevo</nav><section className="tarjeta"><header className="checklists-heading"><Link to={implementationPath}>Volver</Link><h1>Nuevo checklist</h1></header><form noValidate onSubmit={e => { e.preventDefault(); submit(); }}><fieldset className="checklists-create-grid" disabled={creation.isPending}>
     {preset.data ? <div>Clientes: <strong>{preset.data.name}</strong> <Link to={`${implementationPath}/nuevo`} onClick={e => { e.preventDefault(); setParams({}); setClient(null); setConfirmation(false); creation.reset(); }}>Cambiar</Link></div> :
       <><ErrorNotice error={preset.error} />
-      <ErpClientCombobox name={client?.label ?? null} readOnly={false} scope={keys} lookup={checklistsApi.clients} onSelect={value => { if (presetId) setParams({}); setClient(value); }} onInputChange={() => { if (presetId) setParams({}); setClient(null); setConfirmation(false); creation.reset(); }} label="Clientes" labelPrefix="" helpText="Escriba al menos 3 letras" isQueryValid={q => (q.match(/\p{L}/gu)?.length ?? 0) >= 3} /></>}
+      <ErpClientCombobox name={client?.label ?? null} readOnly={false} scope={keys} lookup={checklistsApi.clients} lookupErrorMessage={checklistMessage} onSelect={value => { if (presetId) setParams({}); setClient(value); }} onInputChange={() => { if (presetId) setParams({}); setClient(null); setConfirmation(false); creation.reset(); }} label="Clientes" labelPrefix="" helpText="Escriba al menos 3 letras" isQueryValid={q => (q.match(/\p{L}/gu)?.length ?? 0) >= 3} /></>}
     <label>Plantilla<select required value={selectedId} onChange={e => { setTemplateId(e.target.value); setEnvironment(""); setConfirmation(false); setError(""); creation.reset(); }}><option value="">Seleccione…</option>{source.data.availableTemplates.map(t => <option key={t.id} value={t.id}>{t.name} · v{t.number}.0 · {templateEnvironmentPolicyLabel(t)}</option>)}</select></label>
     {askEnvironment ? <label>Ambiente *<select required value={environment} onChange={e => { setEnvironment(e.target.value as Environment | ""); setConfirmation(false); setError(""); creation.reset(); }}><option value="">Seleccione…</option>{Object.entries(environmentNames).map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label> :
       fixedEnvironment && <p>Ambiente: {environmentNames[fixedEnvironment]} (definido por la plantilla)</p>}

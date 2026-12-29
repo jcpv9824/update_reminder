@@ -24,6 +24,14 @@ const scope = {
 };
 
 describe("observed inventory document labels", () => {
+  it("refuses to consult external sources if SQL changed between the inventory and directory reads", async () => {
+    const readSnapshots = vi.fn().mockResolvedValue({ ...input, revisionStamp: "next" });
+    const addDocuments = vi.fn();
+    await expect(readCatalogObservedInventoryDocuments({ ...scope, revisionStamp: "previous" }, [customer],
+      { readSnapshots, addDocuments })).rejects.toThrow();
+    expect(addDocuments).not.toHaveBeenCalled();
+  });
+
   it("only resolves identities on the current page from verified authorized sources", async () => {
     const readSnapshots = vi.fn().mockResolvedValue(input);
     const addDocuments = vi.fn(async (view: CatalogDirectoryInput) => ({
