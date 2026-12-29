@@ -12,7 +12,7 @@ export const catalogDisplayRevisionSql = `CONVERT(char(64), HASHBYTES('SHA2_256'
     FROM @observedHeads h
     JOIN settings.catalog_customer_revision_heads head ON head.catalog_source_key=h.source_key
     JOIN core.catalog_customer_source_revisions r ON r.revision_key=h.revision_key
-    WHERE h.source_role='sag-admin' OR EXISTS(SELECT 1 FROM @observedAllowed a WHERE a.source_key=h.source_key)
+    -- Reconciliation considers collisions across all active heads, including other ERPs.
     ORDER BY h.source_key FOR JSON PATH) AS [revisions]
   FOR JSON PATH, INCLUDE_NULL_VALUES
 )), 2)`;

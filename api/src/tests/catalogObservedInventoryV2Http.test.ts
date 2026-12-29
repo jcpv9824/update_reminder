@@ -101,3 +101,19 @@ describe("observed catalog v2 transport", () => {
     expect(h.readSources).not.toHaveBeenCalled();
   });
 });
+
+it("discards documents after a concurrent publication changes collision evidence outside the allowed ERP", async () => {
+  const h = fixture();
+  h.authorize.mockResolvedValue({ actorId: "fixture", canReadCustomerDocuments: true });
+  const base = await h.read();
+  h.read.mockResolvedValue({ ...base, revisionStamp: "A".repeat(64) });
+  const readDocuments = vi.fn().mockResolvedValue(new Map([["customer", "private"]]));
+  const readRevision = vi.fn().mockResolvedValue("B".repeat(64));
+  const handler = createCatalogObservedInventoryV2Http({ ...h, readDocuments, readRevision });
+  const first = await handler(req("v=2&documents=deferred"), "domains");
+  const page = (first.jsonBody as { documentPage: string }).documentPage;
+  const result = await handler(req("v=2&documents=" + page), "domains");
+  expect(readDocuments).toHaveBeenCalledOnce();
+  expect(result.status).toBe(409);
+  expect(JSON.stringify(result.jsonBody)).not.toContain("private");
+});
