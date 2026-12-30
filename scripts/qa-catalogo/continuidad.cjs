@@ -84,6 +84,60 @@ const baseline = new Map();
 for (scenario of ["normal","failed","revoked","changed",...(productionModel ? ["expired","too_old"] : [])]) {
  const stale=scenario==="failed"||scenario==="expired";
  const ok=stale||scenario==="normal";
+ if(process.argv.includes("--programacion") && (scenario==="normal" || scenario==="revoked")){
+   const choices=lib("catalogScheduleChoicesSqlRepository");
+   const read=filters=>choices.readSqlCatalogScheduleChoices({
+     actorId:scope.actorId,allowedSourceIds:scope.allowedSourceIds,portalEnvironment:scope.environment,
+     matchKeyVersion:1,page:1,pageSize:25,...filters
+   });
+   const clients=await read({kind:"customer"});
+   const licenses=await read({kind:"license"});
+   assert.equal(clients.total,+ok);
+   assert.equal(licenses.total,+ok);
+   if(process.argv.includes("--consulta-doble")){
+     const compare=async filter=>{
+       const opts={actorId:scope.actorId,allowedSourceIds:scope.allowedSourceIds,
+         portalEnvironment:scope.environment,matchKeyVersion:1,page:1,pageSize:25,...filter};
+       const start=performance.now();
+       const domain=await read({...filter,kind:"domain"});
+       const database=await read({...filter,kind:"database"});
+       const split=performance.now();
+       const pair=await choices.readSqlCatalogScheduleChoicePairInTransaction(pool,opts);
+       assert.deepEqual(pair,{domain,database});
+       console.log("dos lecturas / conjunta ms",Math.round(split-start),Math.round(performance.now()-split));
+     };
+     await compare({moduleCode:"A"});
+     await compare({moduleCode:"B"});
+     if(ok) await compare({customerId:clients.items[0].customerId});
+   }
+
+   if(ok){
+     assert.equal(licenses.licenseOptions[0].code,"A");
+     const customerId=clients.items[0].customerId;
+     const domain=(await read({kind:"domain",customerId,environment:"test"})).items[0];
+     assert.equal(domain.domain,"prueba.example");
+     const db=(await read({kind:"database",customerId,environment:"test",domain:domain.domain})).items[0];
+     assert.equal(db.database,"DB_PRUEBA");
+     assert.equal(db.eligibility,"observed_only");
+     for(const kind of ["domain","database"]){
+       assert.equal((await read({kind,moduleCode:"A"})).total,1);
+       assert.equal((await read({kind,moduleCode:"B"})).total,0);
+       assert.equal((await read({kind,customerId,environment:"production"})).total,0);
+     }
+     if(!productionModel){
+       const {evaluateObservedScheduleScope}=lib("catalogObservedScheduleScope");
+       const input={mode:"manual",environment:"test",target:"both",customerId,domainChoiceId:domain.id,
+         databases:{mode:"explicit",choiceIds:[db.id]}};
+       const preview=await evaluateObservedScheduleScope(input,read);
+       assert.equal(preview.status,"observed");
+       assert.equal(preview.targets.database.items[0].id,db.id);
+       assert.equal(preview.targets.domain.items[0].id,domain.id);
+       const cross=await evaluateObservedScheduleScope({...input,databases:{mode:"explicit",choiceIds:[domain.id]}},read);
+       assert.equal(cross.status,"selection_not_found");
+     }
+   }
+   console.log("programacion",scenario,clients.total,licenses.total);
+ }
  if(process.argv.includes("--licencias")){
    const input={...scope,view:"licenses",page:1,pageSize:25};
    const available=await v.readSqlCatalogObservedInventoryV2({...input,tab:"available"});
