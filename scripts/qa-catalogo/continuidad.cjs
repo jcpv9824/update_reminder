@@ -84,7 +84,7 @@ const baseline = new Map();
 for (scenario of ["normal","failed","revoked","changed",...(productionModel ? ["expired","too_old"] : [])]) {
  const stale=scenario==="failed"||scenario==="expired";
  const ok=stale||scenario==="normal";
- if(process.argv.includes("--programacion") && (scenario==="normal" || scenario==="revoked")){
+ if(process.argv.includes("--programacion")){
    const choices=lib("catalogScheduleChoicesSqlRepository");
    const read=filters=>choices.readSqlCatalogScheduleChoices({
      actorId:scope.actorId,allowedSourceIds:scope.allowedSourceIds,portalEnvironment:scope.environment,
@@ -94,6 +94,12 @@ for (scenario of ["normal","failed","revoked","changed",...(productionModel ? ["
    const licenses=await read({kind:"license"});
    assert.equal(clients.total,+ok);
    assert.equal(licenses.total,+ok);
+   if(stale) {
+     for(const list of [clients,licenses]) {
+       assert.equal(list.state,"partial");
+       if(process.argv.includes("--consulta-doble")) assert.equal(list.retained,true);
+     }
+   }
    if(process.argv.includes("--consulta-doble")){
      const compare=async filter=>{
        const opts={actorId:scope.actorId,allowedSourceIds:scope.allowedSourceIds,

@@ -1,3 +1,4 @@
+import { readCatalogScheduleChoicesSql } from "../lib/catalogScheduleChoicesSqlRepository";
 import { describe, expect, it } from "vitest";
 import { catalogChecklistErpSnapshotsSql, catalogErpAutocompleteSql } from "../lib/catalogCustomerSnapshotsSqlRepository";
 import { readCatalogMasterInventorySql, readCatalogObservedInventorySql } from "../lib/catalogMasterInventorySqlRepository";
@@ -7,8 +8,8 @@ import { catalogDisplayIdentitySql, catalogConsultationIdentitySql, catalogRecon
 import { readCatalogSagEvidenceSql } from "../lib/catalogSagCustomerEvidenceSqlRepository";
 
 describe("Vigencia de publicaciones del catálogo en QA", () => {
-  it("solo la consulta visual V2 admite la ventana de 24 h de ERP en producción", () => {
-    for (const q of [catalogDisplayIdentitySql, readCatalogObservedInventoryV2Sql]) {
+  it("el inventario y el selector visual admiten la ventana de 24 h de ERP en producción", () => {
+    for (const q of [catalogDisplayIdentitySql, readCatalogObservedInventoryV2Sql, readCatalogScheduleChoicesSql]) {
       expect(q).toContain("DB_NAME()=N'PortalSAGWeb'");
       expect(q).toContain("b.source_role='erp-customers' AND r.observed_at>=DATEADD(hour,-24,@observedNow)");
       expect(q).toContain("head.attempt_status='failed' OR (@environment='production' AND r.verified_until<=@observedNow)");

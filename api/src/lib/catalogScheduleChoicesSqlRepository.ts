@@ -5,7 +5,7 @@ import {
   type CatalogScheduleChoice, type CatalogScheduleChoicesQuery, type CatalogScheduleChoicesResult,
 } from "./catalogScheduleChoices";
 import { catalogLicenseDisplayNames } from "./catalogLicenseDisplayNames";
-import { catalogReconciledIdentitySql } from "./catalogReconciledIdentitySql";
+import { catalogDisplayIdentitySql } from "./catalogReconciledIdentitySql";
 import type { CatalogEnvironment } from "./catalogSourceConfiguration";
 import { runSqlTransaction } from "./sqlTransaction";
 
@@ -14,7 +14,12 @@ const fail = (): never => { throw new Error("catalog_schedule_choices_unavailabl
 
 /** A snapshot display relation. There is deliberately no operational target/link ID projection. */
 export const readCatalogScheduleChoicesSql = `
-${catalogReconciledIdentitySql}
+IF NOT ((@environment COLLATE Latin1_General_100_BIN2='qa' AND DATALENGTH(@environment)=2
+    AND DB_NAME() COLLATE Latin1_General_100_BIN2=N'PortalSAGWeb-TEST' AND DATALENGTH(DB_NAME())=34)
+  OR (@environment COLLATE Latin1_General_100_BIN2='production' AND DATALENGTH(@environment)=10
+    AND DB_NAME() COLLATE Latin1_General_100_BIN2=N'PortalSAGWeb' AND DATALENGTH(DB_NAME())=24))
+  THROW 54976,N'Unexpected catalog selection environment.',1;
+${catalogDisplayIdentitySql}
 DECLARE @choiceItems table(id varchar(64) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
   customerId char(36) COLLATE Latin1_General_100_BIN2 NOT NULL,customerName nvarchar(512) NOT NULL,
   domainName nvarchar(253) COLLATE Latin1_General_100_BIN2 NULL,databaseName nvarchar(128) COLLATE Latin1_General_100_BIN2 NULL,
