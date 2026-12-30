@@ -32,7 +32,7 @@ describe("Novedades pública en vivo", () => {
   it("reabre filtros desde la URL y preserva página y filtros al volver de un detalle", async () => {
     mount("/novedades?categoria=mejoras&periodo=ultimo_ano&page=2");
     const results = await screen.findByRole("list", { name: "Novedades" });
-    expect(list).toHaveBeenCalledWith({ categoria: "mejoras", periodo: "ultimo_ano", page: 2 });
+    expect(list).toHaveBeenCalledWith({ categoria: "mejoras", periodo: "ultimo_ano", page: 2 }, expect.any(AbortSignal));
     expect(screen.getByRole("button", { name: "Mejoras" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
     fireEvent.click(within(results).getByRole("link", { name: "Ver detalle de Traslados entre bodegas" }));
