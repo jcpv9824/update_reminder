@@ -49,11 +49,13 @@ foreach ($variante in @('qa','produccion')) {
   $modo = if ($variante -eq 'qa') { '--solo-publicado' } else { '--modelo-produccion' }
   Push-Location -LiteralPath $dir -ErrorAction Stop
   try {
-    node $prueba $modo --selector
+    node $prueba $modo --selector --licencias
     if ($LASTEXITCODE) { throw "Falló continuidad de $variante" }
   } finally { Pop-Location }
 }
 ```
+
+Con --licencias, comprobar las dos direcciones de la relación. La empresa ficticia tiene solo el módulo A. El diccionario debe incluir todos los módulos reconocidos, cada consulta por otro código debe devolver cero clientes y una revocación debe ocultar también el diccionario. El diccionario por sí solo no concede licencias operativas.
 
 La rama de producción se simula en tablas variables de TEST. No cambiar el destino físico. En las cuatro vistas validar primero registros y paginación, después documentos opcionales. Repetir con nueva revisión, otra cuenta y acceso revocado. Medir primera carga y repetición por separado. Registrar duración, cantidad y estado sin nombres, búsquedas, documentos ni identificadores. En Checklists escribir tres letras, confirmar coincidencias y seleccionar sin guardar. Una publicación expirada puede servir para consulta dentro del límite permitido, nunca para crear un checklist. Una sesión sin acceso ERP debe indicar el motivo. Ante un error de autorización, una vista vacía inesperada o documentos cruzados, detener la promoción.
 

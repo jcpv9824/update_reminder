@@ -24,7 +24,7 @@ if(productionModel) q=q.replaceAll("DB_NAME()", "N'PortalSAGWeb'");
 const isolated=q.replace(/\b(?:core|settings|security)\.(\w+)/g,"@$1");
 if(/\b(?:core|settings|security)\./i.test(isolated))throw Error("not isolated");
 this.input("scenario",sql.VarChar(15),scenario);
-if(this.parameters.portalDisplayModules)this.parameters.portalDisplayModules.value='{"A":"Prueba"}';
+
 try{return await realQuery.call(this,init+isolated)}catch(e){console.log('sql',e.number,e.lineNumber,e.code);throw e}
 }
 if(process.argv.includes("--selector")){
@@ -84,6 +84,22 @@ const baseline = new Map();
 for (scenario of ["normal","failed","revoked","changed",...(productionModel ? ["expired","too_old"] : [])]) {
  const stale=scenario==="failed"||scenario==="expired";
  const ok=stale||scenario==="normal";
+ if(process.argv.includes("--licencias")){
+   const input={...scope,view:"licenses",page:1,pageSize:25};
+   const available=await v.readSqlCatalogObservedInventoryV2({...input,tab:"available"});
+   const byLicense=await v.readSqlCatalogObservedInventoryV2({...input,tab:"licenseCustomers",code:"A"});
+   assert.equal(byLicense.total,+ok);
+   if(scenario==="revoked") assert.equal(available.total,0);
+   if(scenario==="normal"){
+     const names=lib("catalogLicenseDisplayNames").catalogLicenseDisplayNames;
+     assert.deepEqual(Object.fromEntries(available.items.map(row=>[row.code,row.name])),names);
+     for(const {code} of available.items){
+       const matches=await v.readSqlCatalogObservedInventoryV2({...input,tab:"licenseCustomers",code});
+       assert.equal(matches.total,code==="A"?1:0);
+     }
+   }
+   console.log("licencias",scenario,available.total,byLicense.total);
+ }
  const data=await s.readSqlCatalogCustomerSnapshots(scope);
  const page=dir.buildCatalogCustomerDirectory(data,{state:"active_or_unverified",web:"in_web"});
  console.log(scenario,"clientes",page.total,page.partial);
