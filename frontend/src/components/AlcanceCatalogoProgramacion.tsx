@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { ETIQUETAS_AMBIENTE, type Usuario } from "../types";
@@ -19,13 +19,13 @@ type DraftSelection = { mode: "manual"; customerId: string; domainChoiceId?: str
 type DraftRequest = DraftSelection & { date: string; target: string; environment: string };
 type Preview = { previewId?: string; coverage: "verified" | "partial"; groups: { id: string; kind: "domain" | "database"; label: string;
   state: "ready" | "reserved"; links: { id: string; customerName: string; environment: Ambiente }[] }[] };
-type Prepare = { show: (selected: DraftSelection) => void; reset: () => void; busy: boolean };
+type Prepare = { show: (selected: DraftSelection) => void; reset: () => void; busy: boolean; invalidate?: () => void };
 
 function useOpciones(tipo: Tipo, filtros: Filtros, page: number, enabled: boolean) {
   const params = new URLSearchParams({ kind: tipo, page: String(page), pageSize: String(pageSize) });
   for (const [key, value] of Object.entries(filtros)) if (value) params.set(key, value);
   return useQuery({ queryKey: ["schedules", "catalog-choices", params.toString()], enabled,
-    queryFn: () => api.get<PaginaOpciones>(`/schedules/catalog-choices?${params}`), retry: false, gcTime: 0 });
+    queryFn: ({ signal }) => api.get<PaginaOpciones>(`/schedules/catalog-choices?${params}`, { signal }), retry: false, gcTime: 0 });
 }
 
 type Opciones = ReturnType<typeof useOpciones>;
@@ -67,10 +67,22 @@ function AlcanceManual({ environment, prepare }: { environment?: Ambiente; prepa
   const [domainPage, setDomainPage] = useState(1);
   const [customerId, setCustomerId] = useState("");
   const [domain, setDomain] = useState<Opcion | null>(null);
-  const clientes = useOpciones("customer", { search: search.trim() }, customerPage, true);
+  const term = search.trim();
+  const [settled, setSettled] = useState(term);
+  useEffect(() => {
+    if (term === settled) return;
+    const timer = setTimeout(() => setSettled(term), 120);
+    return () => clearTimeout(timer);
+  }, [term, settled]);
+  const clientes = useOpciones("customer", { search: term }, customerPage, term === settled);
   const clienteVigente = disponible(clientes) && clientes.data?.items.some(item => item.customerId === customerId);
   const dominios = useOpciones("domain", { customerId, environment }, domainPage, Boolean(clienteVigente));
   const dominioVigente = disponible(dominios) && dominios.data?.items.find(item => item.id === domain?.id);
+  const invalid = Boolean(customerId && (!clienteVigente || !disponible(dominios) || (domain && !dominioVigente)));
+  const invalidate = prepare?.invalidate;
+  useEffect(() => {
+    if (invalid) invalidate?.();
+  }, [invalid, invalidate]);
   return <>
     <div className="campo">
       <label htmlFor={`${uid}-buscar`}>Buscar cliente</label>
@@ -78,14 +90,16 @@ function AlcanceManual({ environment, prepare }: { environment?: Ambiente; prepa
         setSearch(event.target.value); setCustomerPage(1); setDomainPage(1); setCustomerId(""); setDomain(null);
       }} />
       <label htmlFor={`${uid}-cliente`}>Cliente del catálogo</label>
-      <select id={`${uid}-cliente`} value={customerId} onChange={event => {
+      <select id={`${uid}-cliente`} disabled={term !== settled} value={customerId} onChange={event => {
         setCustomerId(event.target.value); setDomain(null); setDomainPage(1);
       }}>
         <option value="">Seleccione un cliente</option>
-        {disponible(clientes) && clientes.data?.items.map(item => <option key={item.id} value={item.customerId}>{item.customerName}</option>)}
+        {term === settled && disponible(clientes) && clientes.data?.items.map(item => <option key={item.id} value={item.customerId}>{item.customerName}</option>)}
       </select>
-      <EstadoCatalogo query={clientes} />
-      <Paginas query={clientes} onPageChange={value => { prepare?.reset(); setCustomerId(""); setDomain(null); setDomainPage(1); setCustomerPage(value); }} />
+      {term === settled ? <>
+        <EstadoCatalogo query={clientes} />
+        <Paginas query={clientes} onPageChange={value => { prepare?.reset(); setCustomerId(""); setDomain(null); setDomainPage(1); setCustomerPage(value); }} />
+      </> : <p role="status">Consultando opciones del catálogo…</p>}
     </div>
     {clienteVigente && <div className="campo">
       <label htmlFor={`${uid}-dominio`}>Dominio del catálogo</label>
@@ -113,6 +127,10 @@ function AlcanceLicencias({ environment, prepare }: { environment?: Ambiente; pr
   const [page, setPage] = useState(1);
   const licencias = useOpciones("license", {}, page, true);
   const vigente = Boolean(moduleCode && disponible(licencias) && licencias.data?.licenseOptions?.some(item => item.code === moduleCode));
+  const invalidate = prepare?.invalidate;
+  useEffect(() => {
+    if (moduleCode && !vigente) invalidate?.();
+  }, [moduleCode, vigente, invalidate]);
   return <>
     <div className="campo">
       <label htmlFor={id}>Licencia del catálogo</label>
@@ -164,10 +182,10 @@ export default function AlcanceCatalogoProgramacion({ roles, usuarios, onOpenReq
     },
     retry: false,
   });
-  function reset() {
+  const reset = useCallback(() => {
     currentRequest.current = null;
     query.reset(); save.reset(); setPicked(new Set());
-  }
+  }, [query.reset, save.reset]);
   const strictScope = modo !== "licensing" || query.data?.coverage === "verified";
   const canSubmit = canSave && Boolean(query.data?.previewId) && Boolean(query.variables) && !query.isPending &&
     !save.isPending && !save.isSuccess && strictScope && picked.size > 0 && name.trim().length > 0 && !/\p{C}/u.test(name);
@@ -178,6 +196,7 @@ export default function AlcanceCatalogoProgramacion({ roles, usuarios, onOpenReq
   }
   const today = hoyEnBogotaIso(), last = sumarDiasIso(today, 7);
   const prepare = showPreview ? { busy: query.isPending || save.isPending || date < today || date > last, reset,
+    invalidate: save.isPending || save.isSuccess ? undefined : reset,
     show: (scope: DraftSelection) => {
       reset();
       const next = { ...scope, date, target, environment };

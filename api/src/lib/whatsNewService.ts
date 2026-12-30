@@ -20,7 +20,7 @@ export const ListSchema = z.object({ scope: z.enum(["mine", "all"]).default("min
   month: month.optional(), createdMonth: month.optional(), assignedToMe: z.enum(["true", "false"]).optional(),
   testingByMe: z.enum(["true", "false"]).optional(), page: integer(1, 100_000), pageSize: integer(25, 50) }).strict();
 
-export async function listEntries(actor: WhatsNewActor, input: unknown, queue = false, db?: Db, developerOnly = false) {
+function entrySelection(actor: WhatsNewActor, input: unknown, queue: boolean, developerOnly = false) {
   requireView(actor);
   // Option access alone does not grant a record-reading view. Check current
   // permissions/areas before opening the pool or counting any entries.
@@ -30,7 +30,8 @@ export async function listEntries(actor: WhatsNewActor, input: unknown, queue = 
   if (queue ? !["sin_probar", "en_pruebas", "probadas"].includes(tab) : !["todas", "borradores", "publicadas"].includes(tab)) {
     throw new WhatsNewError(400, "solicitud_invalida", "La pestaña no corresponde a esta vista.");
   }
-  if (queue) requirePermission(actor, (a) => access.tester(a) || access.viewAll(a) || access.manage(a) || tab === "probadas" && access.report(a));
+  if (queue) requirePermission(actor, (a) => access.tester(a) || access.viewAll(a) || access.manage(a) ||
+    tab === "probadas" && (access.report(a) || developerOnly && access.developer(a)));
   const where = ["e.status<>'eliminada'"];
   if (developerOnly) where.push("d.source_id=@actor");
   if (!access.manage(actor)) where.push(access.developer(actor) ? "(e.status<>'borrador' OR d.source_id=@actor)" : "e.status<>'borrador'");
@@ -64,6 +65,12 @@ export async function listEntries(actor: WhatsNewActor, input: unknown, queue = 
     LEFT JOIN security.users t ON t.user_key=e.initial_tester_user_key
     LEFT JOIN whats_new.entry_client_texts client_text ON client_text.entry_key=e.entry_key
     WHERE ${where.join(" AND ")}`;
+  const order = queue && tab === "sin_probar" ? "e.last_published_at ASC" : "e.updated_at DESC";
+  return { from, p, f, tab, order };
+}
+
+export async function listEntries(actor: WhatsNewActor, input: unknown, queue = false, db?: Db) {
+  const { from, p, f, tab, order } = entrySelection(actor, input, queue);
   const source = db ?? await getSqlPool();
   const [count] = await query(source, `SELECT COUNT_BIG(*) total${queue ? "" : ", COUNT_BIG(CASE WHEN e.status='borrador' THEN 1 END) borradores, COUNT_BIG(CASE WHEN e.status<>'borrador' THEN 1 END) publicadas"} ${from};`, p);
   const tabWhere = queue || tab === "todas" ? "" : tab === "borradores" ? " AND e.status='borrador'" : " AND e.status<>'borrador'";
@@ -76,7 +83,7 @@ export async function listEntries(actor: WhatsNewActor, input: unknown, queue = 
     (SELECT TOP(1) u.display_name FROM whats_new.test_rounds r JOIN security.users u ON u.user_key=r.holder_user_key WHERE r.entry_key=e.entry_key AND r.status='tomada') holder_name,
     (SELECT COUNT(*) FROM whats_new.round_checklist_items c JOIN whats_new.test_rounds r ON r.round_key=c.round_key WHERE r.entry_key=e.entry_key AND r.status='tomada' AND c.checked=1) checklist_done,
     (SELECT COUNT(*) FROM whats_new.round_checklist_items c JOIN whats_new.test_rounds r ON r.round_key=c.round_key WHERE r.entry_key=e.entry_key AND r.status='tomada') checklist_total
-    ${from}${tabWhere} ORDER BY ${queue && tab === "sin_probar" ? "e.last_published_at ASC" : "e.updated_at DESC"},e.entry_key OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY;`, p);
+    ${from}${tabWhere} ORDER BY ${order},e.entry_key OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY;`, p);
   const items = rows.map((row) => ({ id: row.source_id as string, number: formatEntryNumber(Number(row.entry_number)), status: row.status as EntryDetail["status"],
     type: row.entry_type as EntryDetail["type"], system: systemsFromRow({ systems_json: row.systems_json, system_code: row.system_code })[0] ?? null,
     systems: systemsFromRow({ systems_json: row.systems_json, system_code: row.system_code }), developer: { id: row.developer_id as string, displayName: row.developer_name as string },
@@ -261,14 +268,15 @@ export async function reportSnapshot(actor: WhatsNewActor, input: unknown, trans
   const body = ReportInput.parse(input);
   const developerOnly = !access.report(actor);
   const snapshot = async (db: Db) => {
-    const filters = { ...body.filters, scope: "all", tab: "probadas", result: body.include === "aprobadas" ? "sin_errores" : body.include === "fallidas" ? "fallidas" : "ambas", page: 1, pageSize: 50 };
-    // Report permission is sufficient for result reading; do not grant the user queue mutation authority.
-    const reportActor = { ...actor, permissions: new Set([...actor.permissions, "updates.whats_new.view_all"]) };
-    const first = await listEntries(reportActor, filters, true, db, developerOnly);
-    if (first.total > 200) throw new WhatsNewError(422, "reporte_muy_grande", "El reporte supera 200 entradas. Filtre por mes.");
-    const summaries = [...first.items];
-    for (let page = 2; summaries.length < first.total; page++) summaries.push(...(await listEntries(reportActor, { ...filters, page }, true, db, developerOnly)).items);
-    const entries = (await readEntries(db, summaries.map((s) => s.id))).filter(e => ["probado", "archivada", "fallida"].includes(e.status));
+    const filters = { ...body.filters, scope: "all", tab: "probadas",
+      result: body.include === "aprobadas" ? "sin_errores" : body.include === "fallidas" ? "fallidas" : "ambas" };
+    const { from, p, order } = entrySelection(actor, filters, true, developerOnly);
+    // Detect overflow before fetching any history. The ordered IDs and the detail
+    // reads use the same transaction and the same restrictions as the queue.
+    const ids = await query<{ source_id: string }>(db,
+      `SELECT TOP (201) e.source_id ${from} ORDER BY ${order},e.entry_key;`, p);
+    if (ids.length > 200) throw new WhatsNewError(422, "reporte_muy_grande", "El reporte supera 200 entradas. Filtre por mes.");
+    const entries = (await readEntries(db, ids.map(row => row.source_id))).filter(e => ["probado", "archivada", "fallida"].includes(e.status));
     const html = renderReport(entries);
     return { html, snapshotSha256: createHash("sha256").update(html, "utf8").digest("hex"),
       entryCount: entries.length, approvedCount: entries.filter((e) => e.status !== "fallida").length,

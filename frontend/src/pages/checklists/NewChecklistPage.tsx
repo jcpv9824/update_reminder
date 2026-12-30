@@ -21,7 +21,7 @@ export default function NewChecklistPage() {
   const [params, setParams] = useSearchParams(); const presetId = params.get("cliente") ?? "";
   const preset = useQuery({ queryKey: [...keys, "client-preset", presetId], queryFn: () => checklistsApi.client(presetId),
     enabled: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(presetId) });
-  const source = useQuery({ queryKey: [...keys, "create-options"], queryFn: () => checklistsApi.list(), staleTime: 15_000 });
+  const source = useQuery({ queryKey: [...keys, "create-options"], queryFn: ({ signal }) => checklistsApi.createOptions(signal), staleTime: 15_000 });
   const [chosen, setClient] = useState<{ id: string; label: string } | null>(null); const [templateId, setTemplateId] = useState(""); const [environment, setEnvironment] = useState<Environment | "">(""); const [error, setError] = useState(""); const [confirmation, setConfirmation] = useState(false);
   const creation = useMutation({ mutationFn: (body: CreateChecklist) => checklistsApi.create(body), onSuccess: c => {
     void updateDefaultChecklistList(qc, keys, null, c);

@@ -104,6 +104,35 @@ describe("Qué hay de nuevo · API real", () => {
     expect(option).toHaveValue("Edición local sin perder");
     confirm.mockRestore();
   });
+  it("respeta la disponibilidad de ERP informada por el servidor y conserva el borrador", async () => {
+    get.mockImplementation(async path => path === "/whats-new/me" ? { ...author, clientCatalogAvailable: false } : []);
+    mount(<LiveWhatsNewPage />, newEntryPath, "/actualizaciones/que-hay-de-nuevo/*");
+    fireEvent.click(await screen.findByRole("radio", { name: "Nuevo" }));
+    expect(screen.queryByRole("combobox", { name: "Cliente *" })).toBeNull();
+    expect(screen.getByText("El catálogo de clientes del ERP no está disponible para tu cuenta.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Guardar borrador" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Publicar a Soporte" })).toBeDisabled();
+    expect(get.mock.calls.some(([path]) => path.includes("/lookups/clients"))).toBe(false);
+  });
+
+  it("cancela la consulta de una búsqueda anterior cuando cambia el filtro", async () => {
+    get.mockImplementation(async path => {
+      if (path === "/whats-new/me") return author;
+      if (path.includes("q=anterior")) return new Promise(() => {});
+      return { items: [], total: 0, page: 1, pageSize: 20 };
+    });
+    mount(<LiveWhatsNewPage />, "/actualizaciones/que-hay-de-nuevo", "/actualizaciones/que-hay-de-nuevo/*");
+    const search = await screen.findByRole("searchbox", { name: "Buscar por ruta o texto" });
+    fireEvent.change(search, { target: { value: "anterior" } });
+    await waitFor(() => expect(get.mock.calls.some(([path]) => path.includes("q=anterior"))).toBe(true));
+    const options = get.mock.calls.find(([path]) => path.includes("q=anterior"))?.[1];
+    fireEvent.change(search, { target: { value: "vigente" } });
+    await waitFor(() => expect(options?.signal?.aborted).toBe(true));
+    expect(await screen.findByText("No hay entradas con estos filtros.")).toBeVisible();
+    expect(get.mock.calls.filter(([path]) => path.includes("q=vigente"))).toHaveLength(1);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it("busca solo en ERP y guarda el identificador seleccionado, nunca el texto de búsqueda ni el nombre", async () => {
     get.mockImplementation(async path => path === "/whats-new/me" ? author : path === "/whats-new/lookups/clients?q=alp" ? [{ id: "erp-id-1", label: "Alpina ERP" }] : []);
     vi.mocked(api.post).mockResolvedValue({ id: "entry-id-1", clientName: "Alpina ERP", etag: '"v1"' });

@@ -191,7 +191,7 @@ function DeveloperList({ me, canCreate }: { me: Me; canCreate: boolean }) {
   const mayListTeam = me.superAdmin === true || can(me, "updates.whats_new.view_all") || can(me, "configuration.whats_new.manage");
   const showAuthor = mayListTeam && scope === "all";
   const filters = { tab, scope: showAuthor ? "all" : "mine", type, system, status, q, page, pageSize: 20 };
-  const entries = useQuery({ queryKey: [...key, "entries", filters], queryFn: async (): Promise<DeveloperPage> => whatsNewApi.list(filters) });
+  const entries = useQuery({ queryKey: [...key, "entries", filters], queryFn: ({ signal }): Promise<DeveloperPage> => whatsNewApi.list(filters, false, signal) });
   const useTab = (value: DeveloperTab) => { setTab(value); setPage(1); };
   const change = (set: (v: string) => void, value: string) => { set(value); setPage(1); };
   return <>
@@ -272,7 +272,7 @@ function LiveList({ me, view, onDirtyChange }: { me: Me; view: "asesor" | "lectu
   const testingByMe = tab === "en_pruebas" && params.get("testingByMe") === "true" ? "true" : undefined;
   const selected = params.get("entry");
   const filters = { tab: done ? "probadas" : tab, result, type, system, createdMonth, q, page, pageSize: 20, assignedToMe, testingByMe };
-  const entries = useQuery({ queryKey: [...key, "queue", filters], queryFn: () => whatsNewApi.list(filters, true), refetchOnWindowFocus: true, refetchInterval: 60 * 60 * 1000 });
+  const entries = useQuery({ queryKey: [...key, "queue", filters], queryFn: ({ signal }) => whatsNewApi.list(filters, true, signal), refetchOnWindowFocus: true, refetchInterval: 60 * 60 * 1000 });
   const active = entries.data?.items.find(row => row.id === selected);
   const unselected = new URLSearchParams(params);
   unselected.delete("entry");
@@ -418,7 +418,7 @@ function fieldRequirements(form: LiveDraftForm, clientLabel: string | null, save
 function LoadForm({ me, correction = false }: { me: Me; correction?: boolean }) {
   const key = useContext(Scope);
   const { id = "" } = useParams();
-  const entry = useQuery({ queryKey: [...key, "entry", id], queryFn: () => whatsNewApi.detail(id) });
+  const entry = useQuery({ queryKey: [...key, "entry", id], queryFn: ({ signal }) => whatsNewApi.detail(id, signal) });
   if (entry.isPending) return <Loading />;
   if (entry.error) return <Feedback error={entry.error} />;
   if ((!correction && (entry.data.status !== "borrador" || entry.data.developer.id !== me.user.id)) || (correction && !["sin_probar", "fallida"].includes(entry.data.status))) return <p role="alert">Esta entrada no se puede editar en su estado actual. <Link to={`${base}/${id}`}>Ver detalle</Link></p>;
@@ -593,7 +593,12 @@ function LiveForm({ me, entry, correction = false }: { me: Me; entry?: EntryDto;
         </fieldset>
         {form.tipo === "nuevo" && <fieldset className="qhdn-fieldset qhdn-nuevo-desarrollador" disabled={correction || formLocked}><legend>Solo para desarrollos nuevos</legend>
           <div className="qhdn-pares-desarrollador">
-            <ErpClientCombobox name={clientLabel} readOnly={correction} scope={key} lookup={whatsNewApi.lookupErpClients} onSelect={clientSelection => update({ clientSelection })} />
+            <div>
+              <ErpClientCombobox name={clientLabel} readOnly={correction || me.clientCatalogAvailable === false}
+                scope={key} lookup={whatsNewApi.lookupErpClients} onSelect={clientSelection => update({ clientSelection })} />
+              {!correction && me.clientCatalogAvailable === false &&
+                <p role="status">El catálogo de clientes del ERP no está disponible para tu cuenta.</p>}
+            </div>
             <div><label><span aria-hidden="true">7. </span>Asesor a cargo de las pruebas iniciales<select value={form.asesorInicialId} onChange={e => update({ asesorInicialId: e.target.value })}><option value="">Sin asesor asignado</option>{support.data?.filter(u => u.id !== me.user.id && u.active !== false).map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}</select></label><Feedback error={support.error} /></div>
             <ReferenceFields group="reglasNegocio" value={form.reglasNegocio} onChange={reglasNegocio => update({ reglasNegocio })} onUpload={me.storageAvailable && !uploading ? () => rulesInput.current?.click() : undefined} />
             <ReferenceFields group="videos" value={form.videos} onChange={videos => update({ videos })} onUpload={me.storageAvailable && !uploading ? () => videoInput.current?.click() : undefined} />
@@ -632,7 +637,7 @@ function LiveEntry({ me, developerView, entryId, returnTo = base, onDirtyChange 
   const key = useContext(Scope);
   const params = useParams();
   const id = entryId ?? params.id ?? "";
-  const detail = useQuery({ queryKey: [...key, "entry", id], queryFn: () => whatsNewApi.detail(id) });
+  const detail = useQuery({ queryKey: [...key, "entry", id], queryFn: ({ signal }) => whatsNewApi.detail(id, signal) });
   if (detail.isPending) return <Loading />;
   const status = (detail.error as { status?: number } | null)?.status;
   if (!detail.data || status === 401 || status === 403 || status === 404) return <><Feedback error={detail.error} /><button type="button" onClick={() => detail.refetch()}>Recargar</button></>;

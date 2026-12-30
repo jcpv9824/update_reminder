@@ -36,8 +36,8 @@ export function richLayoutVersion(...documents: (DocEnriquecido | null | undefin
 }
 export const whatsNewApi = {
   me: () => api.get<Me>("/whats-new/me"),
-  list: (filters: Filters, queue = false) => api.get<Page<EntrySummary>>(`/whats-new/${queue ? "queue" : "entries"}?${query(filters)}`),
-  detail: (id: string) => api.get<EntryDto & Advisors>(`/whats-new/entries/${encodeURIComponent(id)}`),
+  list: (filters: Filters, queue = false, signal?: AbortSignal) => api.get<Page<EntrySummary>>(`/whats-new/${queue ? "queue" : "entries"}?${query(filters)}`, { signal }),
+  detail: (id: string, signal?: AbortSignal) => api.get<EntryDto & Advisors>(`/whats-new/entries/${encodeURIComponent(id)}`, { signal }),
   deleteEntry: (id: string, etag: string) => api.del<void>(`/whats-new/entries/${encodeURIComponent(id)}`, mutationOptions(etag)),
   draft: (body: ReturnType<typeof draftFromForm>, entry?: EntryDto, createKey?: string) => entry ? api.put<EntryDto>(`/whats-new/entries/${entry.id}/draft`, { ...body, ...richLayoutVersion(entry.whatChanged, body.whatChanged) }, mutationOptions(entry.etag)) : api.post<EntryDto>("/whats-new/entries", { ...body, ...richLayoutVersion(body.whatChanged) }, mutationOptions(undefined, true, createKey)),
   command: (id: string, action: string, etag: string, body: unknown = {}, key?: string) => api.post<EntryDto & Advisors>(`/whats-new/entries/${encodeURIComponent(id)}/${action}`, body, mutationOptions(etag, true, key)),
@@ -48,8 +48,8 @@ export const whatsNewApi = {
   savedReports: (page: number) => api.get<Page<SavedReport>>(`/whats-new/reports/saved?${query({ page, pageSize: 20 })}`),
   saveReport: (body: ReportInput & { previewSha256: string }, key: string) => api.post<{ id: string }>("/whats-new/reports/saved", body, mutationOptions(undefined, true, key)),
   deleteReport: (id: string) => api.del<void>(`/whats-new/reports/${encodeURIComponent(id)}`),
-  publicList: (filters: Filters) => api.get<Page<PublicItem> & { enabled: boolean }>(`/public/novedades?${query({ pageSize: 20, ...filters })}`),
-  publicDetail: (id: string) => api.get<PublicDetail>(`/public/novedades/${encodeURIComponent(id)}`),
+  publicList: (filters: Filters, signal?: AbortSignal) => api.get<Page<PublicItem> & { enabled: boolean }>(`/public/novedades?${query({ pageSize: 20, ...filters })}`, { signal }),
+  publicDetail: (id: string, signal?: AbortSignal) => api.get<PublicDetail>(`/public/novedades/${encodeURIComponent(id)}`, { signal }),
 };
 
 /** One session per mounted form/actor. Resolve an uncertain create before updating

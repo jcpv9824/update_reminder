@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ getSqlPool: vi.fn(), execute: vi.fn(), transaction: vi.fn(), input: vi.fn() }));
 vi.mock("../lib/sql", () => ({ getSqlPool: mock.getSqlPool }));
 vi.mock("../lib/sqlTransaction", () => ({ runSqlTransaction: mock.transaction }));
-import { listChecklists, readChecklist, readChecklistHistory } from "../lib/checklistSqlRepository";
+import { checklistCreateOptions, listChecklists, readChecklist, readChecklistHistory } from "../lib/checklistSqlRepository";
 
 const id = "10000000-0000-4000-8000-000000000001";
 const templateId = "10000000-0000-4000-8000-000000000002";
@@ -15,6 +15,18 @@ const request = { input: mock.input, query: mock.execute };
 const source = { request: () => request };
 
 describe("Checklists API-04 · snapshot de lectura", () => {
+  it("no consulta instancias, puntos ni responsables para cargar las plantillas vigentes", async () => {
+    await expect(checklistCreateOptions(actor)).rejects.toMatchObject({ status: 403 });
+    expect(mock.execute).not.toHaveBeenCalled();
+    mock.execute.mockResolvedValue({ recordset: [{ id: templateId, defaultEnvironment: "test", askEnvironmentOnCreate: false }] });
+    expect(await checklistCreateOptions({ ...actor, canCreate: true })).toMatchObject({
+      availableTemplates: [{ id: templateId, environmentMode: "fixed", environment: "test" }],
+    });
+    expect(mock.execute).toHaveBeenCalledTimes(1);
+    const sql = mock.execute.mock.calls[0][0];
+    expect(sql).toContain("v.status='current'");
+    expect(sql).not.toMatch(/implementation_checklists|implementation_checklist_points|security.users/);
+  });
   beforeEach(() => {
     vi.resetAllMocks();
     mock.input.mockReturnValue(request);

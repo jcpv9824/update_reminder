@@ -37,12 +37,12 @@ export default function PublicNewsLive() {
   const validRange = period !== "rango" || (validPublicDate(from) && validPublicDate(to) && from <= to);
   const filters = { categoria: category, periodo: period, ...(period === "rango" ? { desde: from, hasta: to } : {}), page };
   const list = useQuery({
-    queryKey: ["whats-new", "public", filters], queryFn: () => whatsNewApi.publicList(filters),
+    queryKey: ["whats-new", "public", filters], queryFn: ({ signal }) => whatsNewApi.publicList(filters, signal),
     enabled: validRange, refetchOnWindowFocus: true, refetchInterval: publicRefreshMs,
   });
   const available = validRange && !list.isError && list.data?.enabled === true;
   const detail = useQuery({
-    queryKey: ["whats-new", "public-detail", detailId], queryFn: () => whatsNewApi.publicDetail(detailId!),
+    queryKey: ["whats-new", "public-detail", detailId], queryFn: ({ signal }) => whatsNewApi.publicDetail(detailId!, signal),
     enabled: !!detailId && available, refetchOnWindowFocus: true, refetchInterval: publicRefreshMs, retry: false, gcTime: 0,
   });
   const publicDoc = useMemo(() => safeDisplayDoc(detail.isError ? null : (detail.data?.body ?? null), true), [detail.isError, detail.data?.body]);

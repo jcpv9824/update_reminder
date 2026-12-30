@@ -6,7 +6,7 @@ import { hasPermissionWithRoleDefinitions, resolveRoleDefinitionsForUser } from 
 import { ChecklistError } from "../lib/checklistDomain";
 import { CreateChecklistSchema, SaveChecklistSchema } from "../lib/checklistRequestSchemas";
 import { TemplateEntityIdSchema } from "../lib/checklistTemplateSchemas";
-import { listChecklists, readChecklist, readChecklistHistory, type ChecklistActor } from "../lib/checklistSqlRepository";
+import { checklistCreateOptions, listChecklists, readChecklist, readChecklistHistory, type ChecklistActor } from "../lib/checklistSqlRepository";
 import { changeChecklistStatus, createChecklist, saveChecklist } from "../lib/checklistSqlWriteRepository";
 import { findChecklistErpClients, getChecklistErpClient } from "../lib/checklistErpClients";
 
@@ -41,7 +41,7 @@ async function json(req: HttpRequest): Promise<unknown> {
 }
 
 const deps = {
-  authenticate: authenticateChecklistRequest, list: listChecklists, read: readChecklist,
+  authenticate: authenticateChecklistRequest, options: checklistCreateOptions, list: listChecklists, read: readChecklist,
   create: createChecklist, save: saveChecklist, status: changeChecklistStatus, search: findChecklistErpClients,
 };
 export function createChecklistHandlers(io = deps) {
@@ -66,7 +66,13 @@ export function createChecklistHandlers(io = deps) {
     };
   const id = (req: HttpRequest) => TemplateEntityIdSchema.parse(req.params.id);
   return {
-    list: wrap("view", (req, actor) => io.list(actor, filters.parse(Object.fromEntries(req.query)))),
+    list: wrap("view", (req, actor) => {
+      const query = Object.fromEntries(req.query);
+      if (query.view !== "create-options") return io.list(actor, filters.parse(query));
+      z.object({ view: z.literal("create-options") }).strict().parse(query);
+      if (!actor.canCreate && !actor.isSuperAdmin) throw new ChecklistError(403, "forbidden", "No tiene permiso para crear checklists.");
+      return io.options(actor);
+    }),
     search: wrap("create", async (req, actor) => ({ items: await io.search(actor, Object.fromEntries(req.query)) })),
     client: wrap("create", (req, actor) => getChecklistErpClient({ ...actor, canCreate: actor.canCreate || actor.isSuperAdmin }, id(req))),
     history: wrap("view", async (req, actor) => ({ items: await readChecklistHistory(actor, id(req)) })),

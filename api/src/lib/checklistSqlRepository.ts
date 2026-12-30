@@ -59,6 +59,29 @@ export function projectChecklistSummary(row: ChecklistRow, actor: ChecklistActor
   };
 }
 
+const currentTemplatesSql = `
+      SELECT t.id,t.name,v.number,v.requires_environment AS requiresEnvironment,
+        CASE WHEN t.default_environment='testing' THEN 'test' ELSE t.default_environment END AS defaultEnvironment,
+        t.ask_environment_on_create AS askEnvironmentOnCreate
+      FROM implementation.checklist_templates t JOIN implementation.checklist_template_versions v ON v.template_id=t.id
+      WHERE @canCreate=1 AND t.deleted_at IS NULL AND v.deleted_at IS NULL AND v.status='current' ORDER BY t.name,t.id;
+`;
+
+function projectCurrentTemplates(rows: CurrentTemplate[]) {
+  return rows.map(t => ({
+    ...t, ...describeTemplateEnvironment(t.defaultEnvironment, t.askEnvironmentOnCreate),
+  }));
+}
+
+/** Direct navigation needs only the current template versions. */
+export async function checklistCreateOptions(actor: ChecklistActor) {
+  requireChecklistView(actor);
+  if (!actor.canCreate && !actor.isSuperAdmin) throw new ChecklistError(403, "forbidden", "No tiene permiso para crear checklists.");
+  const db = await getSqlPool();
+  const result = await db.request().input("canCreate", sql.Bit, true).query<CurrentTemplate>(currentTemplatesSql);
+  return { availableTemplates: projectCurrentTemplates(result.recordset) };
+}
+
 /** API-01: counts are filtered by name, independent of the current tab. */
 export async function listChecklists(actor: ChecklistActor, filters: ChecklistQuery, source?: RequestSource) {
   requireChecklistView(actor);
@@ -94,11 +117,7 @@ export async function listChecklists(actor: ChecklistActor, filters: ChecklistQu
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY)
       SELECT ${summary} ${from} JOIN page_ids pg ON pg.id=c.id ${progress}
       WHERE c.deleted_at IS NULL ORDER BY c.updated_at DESC,c.id;
-      SELECT t.id,t.name,v.number,v.requires_environment AS requiresEnvironment,
-        CASE WHEN t.default_environment='testing' THEN 'test' ELSE t.default_environment END AS defaultEnvironment,
-        t.ask_environment_on_create AS askEnvironmentOnCreate
-      FROM implementation.checklist_templates t JOIN implementation.checklist_template_versions v ON v.template_id=t.id
-      WHERE @canCreate=1 AND t.deleted_at IS NULL AND v.deleted_at IS NULL AND v.status='current' ORDER BY t.name,t.id;
+      ${currentTemplatesSql}
       SELECT TOP (500) u.source_id AS id,u.display_name AS name FROM security.users u
         WHERE EXISTS(SELECT 1 FROM implementation.implementation_checklists c WHERE c.owner_user_id=u.user_key AND c.deleted_at IS NULL)
         ORDER BY u.display_name,u.source_id;
@@ -112,9 +131,7 @@ export async function listChecklists(actor: ChecklistActor, filters: ChecklistQu
     items: rows.map((row) => projectChecklistSummary(row, actor)), counts,
     total: filters.status === "in_progress" ? counts.inProgress : filters.status === "completed" ? counts.completed : filters.status === "ready" ? counts.ready : counts.all,
     page: filters.page, pageSize, owners,
-    ...(actor.canCreate || actor.isSuperAdmin ? { availableTemplates: templates.map(t => ({
-      ...t, ...describeTemplateEnvironment(t.defaultEnvironment, t.askEnvironmentOnCreate),
-    })) } : {}),
+    ...(actor.canCreate || actor.isSuperAdmin ? { availableTemplates: projectCurrentTemplates(templates) } : {}),
   };
 }
 

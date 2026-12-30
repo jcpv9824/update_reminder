@@ -1,5 +1,7 @@
 import { HttpRequest } from "@azure/functions";
 import { describe, expect, it, vi } from "vitest";
+import { readCatalogOperationalScheduleDayEvidence } from "../lib/catalogScheduleInventory";
+import * as licenses from "../lib/catalogScheduleLicenseProof";
 import { catalogDraftDomainChoiceId, createNewCatalogSchedulePreviewHttp, previewNewCatalogSchedule, withReprovedCatalogDraft,
   withVerifiedNewCatalogDraft } from "../lib/catalogScheduleDraftPreview";
 
@@ -12,6 +14,31 @@ const req = (body: unknown) => new HttpRequest({ method: "POST", url: "http://lo
   body: { string: JSON.stringify(body) } });
 
 describe("new catalog schedule preview", () => {
+  it("verifica toda la población sin leer licencias para una selección manual y corta antes de certificar un cliente revocado", async () => {
+    const link = { linkId: "00000000-0000-4000-8000-000000000001", catalogCustomerId: customerId, customerId: "client",
+      customerName: "Cliente", domainName: "tenant.example.test", domainId: "domain", catalogRecordId: "1",
+      kind: "domain", environment: "test", evidence: { state: "verified", sourceId: "00000000-0000-4000-8000-000000000003",
+        revisionId: "1", bindingVersion: "0000000000000001", profileVersion: "0000000000000001", verifiedUntil: "2030-06-23T00:00:00Z" } } as const;
+    const other = { ...link, linkId: "00000000-0000-4000-8000-000000000002", catalogCustomerId: "00000000-0000-4000-8000-000000000004" };
+    const proof = vi.spyOn(licenses, "readCatalogScheduleLicenseProof").mockResolvedValue(new Map());
+    const io = { links: vi.fn().mockResolvedValue([link, other]), roster: vi.fn().mockResolvedValue([]),
+      intents: vi.fn().mockResolvedValue(new Map()), sources: vi.fn().mockResolvedValue(new Set([link.evidence.sourceId])),
+      certify: vi.fn().mockResolvedValue({ id: "catalog-population-v1:reviewed", complete: true }), module: vi.fn(),
+      preview: vi.fn().mockResolvedValue({ coverage: "verified", candidates: [] }), evidence: readCatalogOperationalScheduleDayEvidence };
+    try {
+      expect(await previewNewCatalogSchedule(input, io)).toMatchObject({ coverage: "verified" });
+      expect(io.certify).toHaveBeenCalledWith(expect.objectContaining({ links: [link, other] }));
+      expect(io.preview.mock.calls[0][0].rules[0].scope.linkIds).toEqual([link.linkId]);
+      expect(proof).not.toHaveBeenCalled();
+      io.sources.mockResolvedValueOnce(new Set());
+      expect(await previewNewCatalogSchedule(input, io)).toBeNull();
+      expect(io.certify).toHaveBeenCalledOnce();
+      expect(io.preview).toHaveBeenCalledOnce();
+    } finally {
+      proof.mockRestore();
+    }
+  });
+
   it("does not read with insufficient permissions or client-supplied operational identifiers", async () => {
     const read = vi.fn();
     const handler = createNewCatalogSchedulePreviewHttp({ authorize: async () => ({ ...actor, allowedKinds: ["domain"] }),
@@ -105,6 +132,14 @@ describe("new catalog schedule preview", () => {
       { ...candidate.candidates[0], state: "conflict" }, candidate.candidates[1],
     ] }, new Date(checkedAt.valueOf() + 60_000)));
     await expect(withReprovedCatalogDraft(licensed, expected, use, io)).resolves.toBeNull();
+    withPreview.mockImplementationOnce(async (_day, consume) => consume({ fixture: true }, { ...candidate, candidates: [
+      { ...candidate.candidates[0], targetId: "different-physical" }, candidate.candidates[1],
+    ] }, new Date(checkedAt.valueOf() + 60_000)));
+    await expect(withReprovedCatalogDraft(licensed, expected, use, io)).resolves.toBeNull();
+    io.sources.mockResolvedValue(new Set());
+    await expect(withVerifiedNewCatalogDraft({ ...licensed, previewId: result.previewId!, linkIds: [take] }, save, io)).resolves.toBeNull();
+    await expect(withReprovedCatalogDraft(licensed, expected, use, io)).resolves.toBeNull();
+    expect(save).toHaveBeenCalledOnce();
     expect(use).toHaveBeenCalledOnce();
   });
 });

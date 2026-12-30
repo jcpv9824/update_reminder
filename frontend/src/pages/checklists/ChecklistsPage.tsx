@@ -66,7 +66,8 @@ export default function ChecklistsPage() {
     <section className="tarjeta" aria-busy={list.isFetching}>
       <header className="checklists-heading"><h1>Checklists</h1>
         {list.data?.availableTemplates !== undefined && <Link className="boton primario" to={`${implementationPath}/nuevo`} onClick={() => {
-          if (!list.isStale && !list.isPlaceholderData) qc.setQueryData([...keys, "create-options"], list.data);
+          if (list.data?.availableTemplates !== undefined && !list.isStale && !list.isPlaceholderData) qc.setQueryData([...keys, "create-options"],
+            { availableTemplates: list.data.availableTemplates }, { updatedAt: list.dataUpdatedAt });
         }}>Nuevo checklist</Link>}
       </header>
       <div className="checklists-heading"><div role="tablist" aria-label="Estado del checklist">

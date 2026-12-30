@@ -35,8 +35,7 @@ const rolesProgramables: RoleDefinition[] = [
   { id: "tasks_without_visibility", name: "Sin visibilidad", permissions: ["updates.tasks.view"], taskVisibility: { domain: "none", database: "none" }, system: false, active: true },
 ];
 
-function renderPagina() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderPagina(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={qc}>
       <FrecuenciasPage />
@@ -98,6 +97,34 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("FrecuenciasPage", () => {
   const legacyReads = ["/clients", "/domains", "/databases", "/license-modules", "/settings/email-alerts"];
+
+  it("agrupa la escritura y cancela una búsqueda de clientes superada", async () => {
+    vi.stubEnv("VITE_PORTAL_CATALOG_SCHEDULE_UI_ENABLED", "true");
+    const first = apiMock.get.getMockImplementation()!;
+    const page = { state: "verified", page: 1, pageSize: 25, total: 0, items: [] };
+    let resolveOld!: (value: unknown) => void;
+    const old = new Promise(resolve => { resolveOld = resolve; });
+    apiMock.get.mockImplementation((path: string) => {
+      if (!path.startsWith("/schedules/catalog-choices?")) return first(path);
+      return path.endsWith("search=Alfa") ? old : Promise.resolve(page);
+    });
+    renderPagina();
+    fireEvent.click(screen.getByRole("button", { name: "Nueva actualización programada" }));
+    const input = await screen.findByLabelText("Buscar cliente");
+    await screen.findByText("No hay coincidencias para estos filtros.");
+    for (const value of ["A", "Al", "Alf", "Alfa"]) fireEvent.change(input, { target: { value } });
+    const searches = () => apiMock.get.mock.calls.filter(([path]) => path.includes("search="));
+    await waitFor(() => expect(searches()).toHaveLength(1));
+    const [path, options] = searches()[0];
+    expect(path).toContain("search=Alfa");
+    fireEvent.change(input, { target: { value: "Beta" } });
+    expect(options.signal.aborted).toBe(true);
+    await waitFor(() => expect(searches()).toHaveLength(2));
+    await act(async () => resolveOld({ ...page, total: 1, items: [
+      { id: "old", customerId: "old", customerName: "Cliente anterior", eligibility: "observed_only" },
+    ] }));
+    expect(screen.queryByRole("option", { name: "Cliente anterior" })).not.toBeInTheDocument();
+  });
 
   it("en catálogo consulta los detalles sin editar y ofrece duplicar sin cargar maestros anteriores", async () => {
     vi.stubEnv("VITE_PORTAL_CATALOG_SCHEDULE_UI_ENABLED", "true");
@@ -215,7 +242,8 @@ describe("FrecuenciasPage", () => {
     fireEvent.change(scope.getByLabelText("Licencia del catálogo"), { target: { value: "I" } });
     fireEvent.change(scope.getByLabelText("Ambiente"), { target: { value: "demo" } });
     await waitFor(() => {
-      for (const kind of ["domain", "database"]) expect(apiMock.get).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`kind=${kind}.*environment=demo.*moduleCode=I`)));
+      for (const kind of ["domain", "database"]) expect(apiMock.get).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`kind=${kind}.*environment=demo.*moduleCode=I`)), { signal: expect.any(AbortSignal) });
     });
     expect(scope.getAllByText(/datos parciales/i).length).toBeGreaterThan(0);
     expect(apiMock.post).not.toHaveBeenCalled();
@@ -243,6 +271,36 @@ describe("FrecuenciasPage", () => {
     fireEvent.change(scope.getByLabelText("Ambiente"), { target: { value: "demo" } });
     expect(scope.queryByRole("region", { name: "Vista previa operativa" })).not.toBeInTheDocument();
   });
+  it("descarta la vista previa si una recarga revoca el acceso a la licencia", async () => {
+    for (const flag of ["SCHEDULE_UI", "DRAFT_PREVIEW", "DRAFT_PROPOSALS"])
+      vi.stubEnv(`VITE_PORTAL_CATALOG_${flag}_ENABLED`, "true");
+    const qc = new QueryClient();
+    const first = apiMock.get.getMockImplementation()!;
+    let revoked = false;
+    apiMock.get.mockImplementation((path: string) => {
+      if (!path.startsWith("/schedules/catalog-choices?")) return first(path);
+      if (revoked) return Promise.reject({ status: 403 });
+      return Promise.resolve({ state: "verified", page: 1, pageSize: 25, total: 1, items: [],
+        licenseOptions: [{ code: "I", name: "Inventario" }] });
+    });
+    apiMock.post.mockResolvedValue({ previewId: "preview-firmada", coverage: "verified",
+      groups: [{ id: "group", kind: "database", state: "ready", label: "Base verificada",
+        links: [{ id: "link", customerName: "Cliente A", environment: "test" }] }] });
+    renderPagina(qc);
+    fireEvent.click(screen.getByRole("button", { name: "Nueva actualización programada" }));
+    fireEvent.change(screen.getByLabelText("Tipo de alcance"), { target: { value: "licensing" } });
+    await screen.findByRole("option", { name: "Inventario (I)" });
+    fireEvent.change(screen.getByLabelText("Licencia del catálogo"), { target: { value: "I" } });
+    fireEvent.click(screen.getByRole("button", { name: "Previsualizar alcance operativo" }));
+    await screen.findByRole("region", { name: "Vista previa operativa" });
+    revoked = true;
+    await act(async () => { await qc.refetchQueries({ queryKey: ["schedules", "catalog-choices"] }); });
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("region", { name: "Vista previa operativa" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Guardar solicitud de programación" })).not.toBeInTheDocument();
+    expect(apiMock.post).toHaveBeenCalledOnce();
+  });
+
   it("guarda solo los destinos marcados como solicitud pendiente y no activa tareas", async () => {
     vi.stubEnv("VITE_PORTAL_CATALOG_SCHEDULE_UI_ENABLED", "true");
     vi.stubEnv("VITE_PORTAL_CATALOG_DRAFT_PREVIEW_ENABLED", "true");

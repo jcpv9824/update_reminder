@@ -28,6 +28,7 @@ describe("P02 · Nuevo checklist", () => {
   });
   it("CA-01 CA-03 CA-04 menos de tres letras no busca, escribir no selecciona y no preselecciona plantilla", async () => {
     mount(); const input = await screen.findByRole("combobox", { name: "Clientes" });
+    expect(http.get.mock.calls[0][0]).toBe("/implementation/checklists?view=create-options");
     fireEvent.change(input, { target: { value: "cl" } });
     expect(http.get.mock.calls.some(([p]) => p.includes("client-search"))).toBe(false);
     expect(screen.getByLabelText("Plantilla")).toHaveValue("");

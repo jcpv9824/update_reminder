@@ -5,7 +5,7 @@ import { ChecklistError } from "../lib/checklistDomain";
 
 const id = "10000000-0000-4000-8000-000000000001";
 const actor = { id: "tester", email: "tester@example.invalid", canView: true, canCreate: true, isSuperAdmin: false };
-const io = { authenticate: vi.fn(), list: vi.fn(), read: vi.fn(), create: vi.fn(), save: vi.fn(), status: vi.fn(), search: vi.fn() };
+const io = { options: vi.fn(), authenticate: vi.fn(), list: vi.fn(), read: vi.fn(), create: vi.fn(), save: vi.fn(), status: vi.fn(), search: vi.fn() };
 const handles = createChecklistHandlers(io);
 function request(method: string, body?: unknown, query = "") {
   return new HttpRequest({
@@ -20,6 +20,18 @@ describe("Checklists API-01 a 08 · frontera HTTP", () => {
   beforeEach(() => {
     for (const fn of Object.values(io)) fn.mockReset();
     io.authenticate.mockResolvedValue(actor);
+  });
+  it("solo lee plantillas al abrir directamente el formulario y exige permisos de vista y creación", async () => {
+    const req = request("GET", undefined, "?view=create-options");
+    io.options.mockResolvedValue({ availableTemplates: [] });
+    expect(await handles.list(req)).toMatchObject({ status: 200, jsonBody: { availableTemplates: [] } });
+    expect(io.list).not.toHaveBeenCalled();
+    expect(await handles.list(request("GET", undefined, "?view=create-options&page=1"))).toMatchObject({ status: 400 });
+    for (const denied of [{ canView: false }, { canCreate: false }]) {
+      io.authenticate.mockResolvedValue({ ...actor, ...denied });
+      expect(await handles.list(req)).toMatchObject({ status: 403 });
+    }
+    expect(io.options).toHaveBeenCalledTimes(1);
   });
   it("CA-10 sin sesión ninguna ruta llega al repositorio", async () => {
     io.authenticate.mockResolvedValue(null);

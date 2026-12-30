@@ -317,7 +317,7 @@ function DetalleLicencia({ alcance, licencia, fuentes, cerrar }: {
         <h3 id={titulo}>Clientes con {licencia.name || `código ${licencia.code}`}</h3>
         <button type="button" onClick={salir}>Cerrar</button>
       </div>
-      <CamposClientes filtros={filtros} fuentes={consulta.isError ? [] : fuentes}
+      <CamposClientes filtros={filtros} fuentes={consulta.isError ? [] : consulta.data?.sources ?? fuentes}
         cambiar={cambios => { setFiltros(actual => ({ ...actual, ...cambios })); setPagina(1); }}
         reenviar={() => { if (pagina === 1 && !sinFuentes) void consulta.refetch(); }} />
       <Resultados consulta={consulta} onPagina={setPagina} sinFuentes={sinFuentes}>
@@ -347,7 +347,7 @@ function TablaLicencias({ alcance }: { alcance: string }) {
     sourceIds, tab === "customers");
   const consulta = tab === "available" ? disponibles : clientes;
   const sinFuentes = sourceIds?.length === 0;
-  const fuentes = clientes.isError || disponibles.isError ? [] : disponibles.data?.sources ?? clientes.data?.sources ?? [];
+  const fuentes = consulta.isError || consulta.isFetching ? [] : consulta.data?.sources ?? [];
 
   useEffect(() => { if (disponibles.isError) setLicencia(undefined); }, [disponibles.isError]);
 

@@ -270,6 +270,42 @@ describe("Vistas independientes del catálogo", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("actualiza las fuentes de la pestaña activa y descarta una respuesta de documentos al volver a módulos", async () => {
+    vi.stubEnv("VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED", "true");
+    vi.stubEnv("VITE_PORTAL_CATALOG_DIRECTORY_V2_ENABLED", "true");
+    const previous = { id: "10000000-0000-4000-8000-000000000001", label: "ERP anterior" };
+    const current = { id: "10000000-0000-4000-8000-000000000002", label: "ERP vigente" };
+    const documentPage = "c".repeat(64);
+    let resolveDocuments!: (value: unknown) => void;
+    const documents = new Promise(resolve => { resolveDocuments = resolve; });
+    mockRequests("clients.licensing.view", request => {
+      const params = new URL(request, "https://portal.example.invalid").searchParams;
+      if (params.get("tab") === "available") {
+        return { ...page("verified", [{ id: "license-D", code: "D", name: "Inventario" }]), sources: [previous] };
+      }
+      if (params.get("documents") === documentPage) return documents;
+      return { ...page("verified", [{ id: "cliente", customerId: "cliente", customerName: "Cliente autorizado", licenses: [] }]),
+        sources: [current], documentPage };
+    });
+    renderRoute("/licenciamiento");
+    expect(await screen.findByText("Inventario")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Licencias por cliente" }));
+    expect(await screen.findByText("Cliente autorizado")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Fuentes: Todas/ }));
+    expect(screen.queryByRole("checkbox", { name: "ERP anterior" })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "ERP vigente" })).toBeChecked();
+    const request = get.mock.calls.find(([path]) => path.includes("documents=" + documentPage));
+    expect(request).toBeDefined();
+    fireEvent.click(screen.getByRole("tab", { name: "Licencias disponibles" }));
+    expect(await screen.findByText("Inventario")).toBeInTheDocument();
+    expect(request![1].signal.aborted).toBe(true);
+    resolveDocuments({ documentPage, documents: [{ customerId: "cliente", displayDocument: "Documento tardío" }] });
+    await documents;
+    expect(screen.queryByText("Documento tardío")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cliente autorizado")).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each(routes)("%s rechaza el acceso directo sin el permiso de la vista", async (path) => {
     vi.stubEnv("VITE_PORTAL_CATALOG_READ_ENABLED", "false");
     vi.stubEnv("VITE_PORTAL_CATALOG_OBSERVED_INVENTORY_ENABLED", "true");

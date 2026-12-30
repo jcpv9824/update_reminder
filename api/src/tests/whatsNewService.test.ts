@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ query: vi.fn(), pool: {}, getPool: vi.fn(), readEntry: vi.fn() }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), pool: {}, getPool: vi.fn(), readEntry: vi.fn(), readEntries: vi.fn() }));
 vi.mock("../lib/sql", () => ({ getSqlPool: mocks.getPool }));
-vi.mock("../lib/whatsNewSqlRepository", async (original) => ({ ...await original<typeof import("../lib/whatsNewSqlRepository")>(), query: mocks.query, readEntry: mocks.readEntry }));
-import { ListSchema, PublicFilters, ReportSendInput, getEntry, listEntries, lookups, me, pendingStorage, publicDateRange, publicProjection, renderReport } from "../lib/whatsNewService";
+vi.mock("../lib/whatsNewSqlRepository", async (original) => ({ ...await original<typeof import("../lib/whatsNewSqlRepository")>(), query: mocks.query, readEntry: mocks.readEntry, readEntries: mocks.readEntries }));
+import { ListSchema, PublicFilters, ReportSendInput, getEntry, listEntries, lookups, me, pendingStorage, publicDateRange, publicProjection, renderReport, reportSnapshot } from "../lib/whatsNewService";
 import { requestFingerprint, assertIdempotencyKey } from "../lib/whatsNewSqlWriteRepository";
 import { requireEtag } from "../lib/whatsNewSqlRepository";
 import { context, entry } from "./whatsNewCommands.test";
 import { canSeeEntry } from "../lib/whatsNewAccess";
 
 describe("Qué hay de nuevo service contracts", () => {
-  beforeEach(() => { mocks.query.mockReset(); mocks.readEntry.mockReset(); mocks.getPool.mockReset().mockResolvedValue(mocks.pool); });
+  beforeEach(() => { mocks.query.mockReset(); mocks.readEntry.mockReset(); mocks.readEntries.mockReset(); mocks.getPool.mockReset().mockResolvedValue(mocks.pool); });
   it.each(["mejora", "rediseno"])("filters %s as the combined improvement population without multiplying system counts", async type => {
     mocks.query.mockResolvedValueOnce([{ total: 1 }]).mockResolvedValueOnce([{
       entry_number: 1, system_code: "sag_web", systems_json: '[{"system_code":"sag_web"},{"system_code":"sag_admin"}]',
@@ -85,6 +85,35 @@ describe("Qué hay de nuevo service contracts", () => {
     expect(await me(actor)).toMatchObject({ views: [], defaultView: null, permissions: [permission], publicEnabled: false });
     await expect(listEntries(actor, {})).rejects.toMatchObject({ status: 403 });
   });
+  it("selects one bounded set of authorized report IDs in the same order as the queue", async () => {
+    const actor = context().actor;
+    actor.permissions = new Set(["updates.whats_new.view", "updates.whats_new.author"]);
+    const ids = Array.from({ length: 200 }, (_, i) => "entry-" + i);
+    mocks.query.mockResolvedValueOnce(ids.map(source_id => ({ source_id })));
+    mocks.readEntries.mockResolvedValueOnce([]);
+    await reportSnapshot(actor, { include: "fallidas", filters: { system: "sag_admin", q: "100%", createdMonth: "2026-11" } }, mocks.pool as never);
+    expect(mocks.query).toHaveBeenCalledOnce();
+    const [, sql, params] = mocks.query.mock.calls[0];
+    expect(sql).toContain("SELECT TOP (201) e.source_id");
+    expect(sql).toContain("d.source_id=@actor");
+    expect(sql).toContain("e.status='fallida'");
+    expect(sql).toContain("systems_filter.system_code=@system");
+    expect(sql).toContain("e.created_at>=@createdFrom");
+    expect(sql).toContain("ORDER BY e.updated_at DESC,e.entry_key");
+    expect(params).toMatchObject({ actor: actor.id, search: "%100~%%", system: "sag_admin" });
+    expect(mocks.readEntries).toHaveBeenCalledWith(mocks.pool, ids);
+  });
+
+  it("stops before loading the details of an oversized report and denies unauthorized previews", async () => {
+    const actor = context().actor;
+    mocks.query.mockResolvedValueOnce(Array.from({ length: 201 }, (_, i) => ({ source_id: "entry-" + i })));
+    await expect(reportSnapshot(actor, { include: "todas" }, mocks.pool as never)).rejects.toMatchObject({ status: 422 });
+    expect(mocks.readEntries).not.toHaveBeenCalled();
+    actor.permissions = new Set(["updates.whats_new.view"]);
+    await expect(reportSnapshot(actor, { include: "todas" }, mocks.pool as never)).rejects.toMatchObject({ status: 403 });
+    expect(mocks.query).toHaveBeenCalledOnce();
+  });
+
   it("uses exactly two bounded SQL queries for a list, with filtering before pagination", async () => {
     mocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([]);
     const result = await listEntries(context().actor, { tab: "probadas", result: "fallidas", month: "2026-11", q: "Factura", page: 2, pageSize: 10 }, true);

@@ -34,6 +34,9 @@ export function checklistNotesForSave(doc: RichDoc | null): RichDoc | null {
 }
 const saveBody = (body: SaveChecklist): SaveChecklist => ({ ...body, points: body.points.map(p => ({ ...p, notes: checklistNotesForSave(p.notes) })) });
 export const checklistsApi = {
+  createOptions: (signal: AbortSignal) => api.get<Pick<ChecklistList, "availableTemplates">>(
+    `${checklistsBase}?view=create-options`, { signal },
+  ),
   list: (filters: ChecklistFilters = {}) => api.get<ChecklistList>(`${checklistsBase}?${new URLSearchParams(Object.entries(filters).filter(([,v]) => v !== undefined && v !== "").map(([k,v]) => [k, String(v)]))}`),
   clients: async (q: string, signal?: AbortSignal) => {
     if ((q.match(/\p{L}/gu)?.length ?? 0) < 3) return [];

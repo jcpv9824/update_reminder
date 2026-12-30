@@ -62,6 +62,15 @@ describe("observed inventory SQL v2", () => {
     }
   });
 
+  it("limits the module dictionary to authorized heads without creating the customer graph", () => {
+    const statement = readCatalogObservedInventoryV2Sql;
+    const guard = statement.indexOf("IF @view<>'licenses' OR @tab<>'available'");
+    expect(guard).toBeGreaterThan(statement.indexOf("INSERT @observedAllowed"));
+    expect(guard).toBeLessThan(statement.indexOf("INSERT @observedErp\n"));
+    expect(statement).toContain("IF @observedActor IS NOT NULL AND (@observedIsSuper=1 OR EXISTS(SELECT 1 FROM @observedAllowed))");
+    expect(statement).toContain("INSERT @displayItems(id,code,name) SELECT CONCAT('license-',code),code,name FROM @displayModules");
+  });
+
   it("scopes SQL to the authenticated actor and binds selected and global filters without interpolation", async () => {
     spies.query.mockResolvedValue({ recordsets: [[{ ...summary[0], revisionStamp: "A".repeat(64) }], [sqlRow], [{ id: sourceId, label: "ERP QA" }]] });
     const scope = { view: "domains" as const, actorId: "portal-user", allowedSourceIds: new Set([sourceId]),

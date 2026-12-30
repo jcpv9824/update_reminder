@@ -103,11 +103,6 @@ async function prepareCatalogDraft(input: DraftCatalogRequest, io: Omit<Dependen
     scope.mode === "licensing" ? io.module(portalEnvironment, matchKeyVersion, scope.moduleCode) : Promise.resolve(null),
   ]);
   if (needModule && !module) return null;
-  const day = await io.evidence({ date: scope.date, portalEnvironment, matchKeyVersion, checkedAt, cutoffAt,
-    activeLicenseIds: new Set(module ? [module] : []), operationsBySchedule: new Map() },
-  { readLinks: async () => links, certifyCoverage: io.certify,
-    populationRoster: new Map(roster.map(row => [row.schedule.id, catalogScheduleRosterToken(row)])), manualIntents });
-  if (!day.revision.complete || !day.populationFence) return null;
   const eligibleSources = (link: CatalogOperationalLink) => link.evidence.state === "verified" && sources.has(link.evidence.sourceId);
   const matching = links.filter(link => eligibleSources(link) && kinds.includes(link.kind) &&
     (scope.environment === "all" || scope.environment === link.environment) &&
@@ -121,6 +116,14 @@ async function prepareCatalogDraft(input: DraftCatalogRequest, io: Omit<Dependen
   const hasParent = (link: CatalogOperationalLink) => link.kind === "domain" || parentKeys.has(JSON.stringify([link.customerId, link.domainId, link.environment]));
   const eligible = matching.filter(hasParent);
   if (scope.mode === "manual" && !eligible.length) return null;
+  // Manual rules use exact links. Preserve the full population fence, but avoid
+  // fetching license evidence for each customer when no rule depends on it.
+  const day = await io.evidence({ date: scope.date, portalEnvironment, matchKeyVersion, checkedAt, cutoffAt,
+    activeLicenseIds: new Set(module ? [module] : []), operationsBySchedule: new Map() },
+  { readLinks: async () => links, certifyCoverage: io.certify,
+    ...(scope.mode === "manual" && { readLicenseProof: async () => new Map() }),
+    populationRoster: new Map(roster.map(row => [row.schedule.id, catalogScheduleRosterToken(row)])), manualIntents });
+  if (!day.revision.complete || !day.populationFence) return null;
   const eligibleLinkIds = new Set(eligible.map(link => link.linkId));
   const provisional = `draft-${randomUUID()}`;
   const rules: CatalogScheduleRule[] = kinds.map(kind => ({

@@ -4,7 +4,7 @@ import { CatalogDirectoryError } from "./catalogCustomerDirectory";
 import { catalogLicenseDisplayNames } from "./catalogLicenseDisplayNames";
 import type { CatalogObservedInventoryV2Item, CatalogObservedInventoryV2Query,
   CatalogObservedInventoryV2Result } from "./catalogObservedInventoryV2Http";
-import { catalogDisplayIdentitySql } from "./catalogReconciledIdentitySql";
+import { catalogDisplayIdentityBodySql, catalogDisplayIdentityHeadsSql } from "./catalogReconciledIdentitySql";
 import type { CatalogEnvironment } from "./catalogSourceConfiguration";
 import { runSqlTransaction } from "./sqlTransaction";
 
@@ -39,7 +39,13 @@ function knownCode(value: unknown): value is keyof typeof moduleNames {
 
 /** Only safe, permission-filtered display fields are projected outside SQL. */
 export const readCatalogObservedInventoryV2Sql = `
-${catalogDisplayIdentitySql}
+${catalogDisplayIdentityHeadsSql}
+-- The module dictionary needs the authorized scope and revision stamp, but
+-- never reads customer relations. Only the other views reconcile identities.
+IF @view<>'licenses' OR @tab<>'available'
+BEGIN
+${catalogDisplayIdentityBodySql}
+END;
 DECLARE @displayModules table(code char(1) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,name nvarchar(150) NOT NULL);
 INSERT @displayModules(code,name)
 SELECT [key],CONVERT(nvarchar(150),[value]) FROM OPENJSON(@portalDisplayModules);
